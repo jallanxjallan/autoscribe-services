@@ -119,7 +119,7 @@ pub fn resolve_master(explicit: Option<PathBuf>) -> Result<PathBuf> {
     let home = home_dir()?;
     let candidates = [
         home.join("Tools/vault"),
-        home.join("Work/client/obsidian"),
+        home.join(".config/obsidian-vault"),
     ];
 
     for candidate in candidates {

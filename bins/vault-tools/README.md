@@ -92,7 +92,7 @@ Normal use needs no path argument. The source is resolved in this order:
 2. `OBSIDIAN_VAULT_SOURCE`
 3. `OBSIDIAN_MASTER_VAULT` (legacy environment-variable compatibility)
 4. `~/Tools/vault`
-5. `~/Work/client/obsidian` (legacy source-library fallback)
+5. `~/.config/obsidian-vault` (deployed configuration library; authoritative source is [GitHub](https://github.com/jallanxjallan/obsidian))
 
 The Dropbox repository root is resolved in this order:
 
