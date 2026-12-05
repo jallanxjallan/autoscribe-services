@@ -88,3 +88,11 @@ The installer uses the existing supporting-service release directory, records
 source provenance, initializes the SQLite ledger without deleting records and
 atomically selects `/home/jeremy/.local/bin/publication-ledger`. Existing commands,
 credentials, recovery timers and execution ledger are preserved.
+
+Manual clipboard handoffs use the additive `uploaded` operation/state. It requires
+an existing prepared manual receipt and its exact attempt token and input timestamps.
+The stored original timestamps remain unchanged, so handing off an older export
+never consumes newer source edits or a changed server rendering release. Repeating
+the operation with the same token is idempotent for interrupted file cleanup.
+Updates are scoped to the selected application/source/destination even when a
+batch shares a token. No artifact content or clipboard data enters the server ledger.

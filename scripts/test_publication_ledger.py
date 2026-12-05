@@ -64,6 +64,29 @@ class PublicationLedger(unittest.TestCase):
         entry={**self.entry,'source':'vault::other'}
         result=self.ledger.request(dict(application='publish',operation='begin',entries=[entry,self.entry],binding=dict(kind='preparing')))
         self.assertFalse(result['claimed']);self.assertEqual(self.call('check',entry)['entries'][0]['state'],'new')
+    def test_uploaded_handoff_is_idempotent_and_does_not_consume_new_source_edits(self):
+        entry={**self.entry,'destination':'substack'}
+        claim=self.call('begin',entry,app='post',binding=dict(kind='manual'))
+        self.call('prepared',entry,app='post',token=claim['token'])
+        self.versions['server:release']=2
+        first=self.call('uploaded',entry,app='post',token=claim['token'])
+        self.assertEqual(first['entries'][0]['state'],'uploaded')
+        self.call('uploaded',entry,app='post',token=claim['token'])
+        self.versions['server:release']=1
+        self.assertFalse(self.call('check',entry,app='post')['entries'][0]['send'])
+        changed={**entry,'inputs':{'Book.md':11}}
+        self.assertTrue(self.call('check',changed,app='post')['entries'][0]['send'])
+        with self.assertRaisesRegex(ValueError,'timestamps'):
+            self.call('uploaded',changed,app='post',token=claim['token'])
+
+    def test_uploaded_changes_only_the_selected_entry_even_with_a_shared_token(self):
+        first={**self.entry,'destination':'substack'}
+        second={**self.entry,'destination':'facebook'}
+        claim=self.ledger.request(dict(application='post',operation='begin',entries=[first,second],binding=dict(kind='manual')))
+        for entry in [first,second]:self.call('prepared',entry,app='post',token=claim['token'])
+        self.call('uploaded',first,app='post',token=claim['token'])
+        self.assertEqual(self.call('check',second,app='post')['entries'][0]['state'],'prepared')
+
     def test_changed_template_release_rejects_claim_without_transport(self):
         with self.assertRaisesRegex(ValueError,'Templates release changed'):
             self.call('begin',binding=dict(kind='preparing'),templates_root='/obsolete/templates')

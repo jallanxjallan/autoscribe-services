@@ -81,7 +81,7 @@ class Ledger:
     def request(self, request):
         if self.path.is_symlink() or not self.path.is_file(): raise ValueError('Publication ledger must be initialized')
         operation = request.get('operation')
-        if operation not in {'check','begin','bind','prepared','confirm','reset'}: raise ValueError('Unknown ledger operation')
+        if operation not in {'check','begin','bind','prepared','confirm','uploaded','reset'}: raise ValueError('Unknown ledger operation')
         application = request.get('application')
         if application not in {'post','publish'}: raise ValueError('Invalid application')
         entries = request.get('entries')
@@ -108,7 +108,7 @@ class Ledger:
                 if row and row['state']=='pending':
                     state=self.probe(json.loads(row['binding']))
                     if state in {'completed','failed'}:
-                        db.execute('UPDATE deliveries SET state=?,updated_at=? WHERE token=?',(state,time.time(),row['token']))
+                        db.execute('UPDATE deliveries SET state=?,updated_at=? WHERE application=? AND source=? AND destination=? AND token=?',(state,time.time(),*key,row['token']))
                         row=db.execute('SELECT * FROM deliveries WHERE application=? AND source=? AND destination=?',key).fetchone()
                 if not row: state='new'; send=True
                 elif row['state']=='pending': state='pending'; send=json.loads(row['binding'])['kind']=='manual'
@@ -116,13 +116,13 @@ class Ledger:
                 else: state=row['state']; send=state=='failed'
                 result=dict(source=key[1],destination=key[2],state=state,send=send,
                     token=row['token'] if row else None,binding=json.loads(row['binding']) if row else None)
-                if operation in {'bind','prepared','confirm','reset'}:
+                if operation in {'bind','prepared','confirm','uploaded','reset'}:
                     if not row or request.get('token')!=row['token']: raise ValueError('Stale publication ledger token')
                     if operation=='bind':
                         bound=binding(request.get('binding'),application)
                         if row['state']!='pending' or row['inputs']!=inputs or json.loads(row['binding'])['kind']!='preparing' or bound['kind']!='publish':
                             raise ValueError('Invalid publication binding transition')
-                        db.execute('UPDATE deliveries SET binding=?,updated_at=? WHERE token=?',(canonical(bound),time.time(),row['token']))
+                        db.execute('UPDATE deliveries SET binding=?,updated_at=? WHERE application=? AND source=? AND destination=? AND token=?',(canonical(bound),time.time(),*key,row['token']))
                         result.update(binding=bound)
                         results.append(result); continue
                     if operation=='reset':
@@ -130,12 +130,17 @@ class Ledger:
                             raise ValueError('An accepted or uncertain job must be preserved')
                         state='failed'
                     else:
-                        if row['inputs']!=inputs: raise ValueError('Input timestamps changed since preparation')
+                        if operation=='uploaded':
+                            previous={k:v for k,v in json.loads(row['inputs']).items() if not k.startswith('server:')}
+                            current={k:v for k,v in json.loads(inputs).items() if not k.startswith('server:')}
+                            if previous!=current: raise ValueError('Export timestamps differ from the selected prepared artifact')
+                        elif row['inputs']!=inputs: raise ValueError('Input timestamps changed since preparation')
                         if json.loads(row['binding'])['kind']!='manual': raise ValueError('Only operator-confirmed manual exports use this operation')
                         if operation=='prepared' and row['state']!='pending': raise ValueError('Export is not awaiting preparation')
-                        if operation=='confirm' and row['state'] not in {'prepared','completed'}: raise ValueError('Export has not been prepared')
-                        state='prepared' if operation=='prepared' else 'completed'
-                    db.execute('UPDATE deliveries SET state=?,updated_at=? WHERE token=?',(state,time.time(),row['token']))
+                        if operation=='confirm' and row['state'] not in {'prepared','completed','uploaded'}: raise ValueError('Export has not been prepared')
+                        if operation=='uploaded' and row['state'] not in {'prepared','completed','uploaded'}: raise ValueError('Export has not been prepared')
+                        state='uploaded' if operation=='uploaded' else 'prepared' if operation=='prepared' else 'completed'
+                    db.execute('UPDATE deliveries SET state=?,updated_at=? WHERE application=? AND source=? AND destination=? AND token=?',(state,time.time(),*key,row['token']))
                     result.update(state=state,send=state=='failed')
                 results.append(result)
             if operation=='begin':
