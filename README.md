@@ -52,3 +52,39 @@ and signed-repository integration. `scripts/server-test.sh` never fetches, reset
 installs or activates a checkout. The separate install script's binary inventory
 matches this workspace. Do not run installation or activation without a separate
 approved release instruction.
+
+## Publication timestamp ledger
+
+`scripts/publication-ledger.py` is a finite JSON-over-SSH command shared by the
+Post and Publish clients. Its SQLite database is
+`/var/lib/autoscribe/publication-ledger.sqlite` on Biznet. It stores only identities,
+per-input nanosecond modification times, attempt tokens and existing receipt
+bindings. No manuscript, output, permanent source checkout or daemon is added.
+
+The clients claim an item/destination before transport; atomic claims prevent
+concurrent duplicate submissions. `check` reconciles known Post Redis receipts
+and Publish job receipts without running jobs. Only publicly verified Post
+completion or successfully delivered Publish completion marks work current.
+Manual exports require an explicit prepared/confirm sequence. Failures may retry;
+uncertain claims remain pending. Explicit `reset` is rejected while an accepted
+job remains active. `--check` reports SQLite integrity and state counts.
+
+Freshness compares each input timestamp and membership, including local linked
+sources/assets/configuration and selected server release symlink timestamps.
+It does not compare source hashes or timestamps from different machine clocks.
+Review/final and destination identities are independent. Moving an output out
+of Dropbox does not invalidate successful completion. Historical receipts are
+not assigned invented source timestamps; enabled sources are eligible once when
+first using this ledger. Existing transport integrity checks remain unchanged.
+
+Install only this utility (no native build or current-runtime switch) with the
+existing server interpreter:
+
+```
+/opt/autoscribe/.venv/bin/python -B scripts/install-publication-ledger.py /absolute/publication-ledger.py EXACT_SOURCE_COMMIT
+```
+
+The installer uses the existing supporting-service release directory, records
+source provenance, initializes the SQLite ledger without deleting records and
+atomically selects `/home/jeremy/.local/bin/publication-ledger`. Existing commands,
+credentials, recovery timers and execution ledger are preserved.
