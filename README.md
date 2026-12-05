@@ -65,7 +65,7 @@ The clients claim an item/destination before transport; atomic claims prevent
 concurrent duplicate submissions. `check` reconciles known Post Redis receipts
 and Publish job receipts without running jobs. Only publicly verified Post
 completion or successfully delivered Publish completion marks work current.
-Manual exports require an explicit prepared/confirm sequence. Failures may retry;
+Manual exports require explicit preparation followed by confirmation or an uploaded clipboard handoff. Failures may retry;
 uncertain claims remain pending. Explicit `reset` is rejected while an accepted
 job remains active. `--check` reports SQLite integrity and state counts.
 
