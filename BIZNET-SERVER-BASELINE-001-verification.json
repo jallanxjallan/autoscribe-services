@@ -1,0 +1,576 @@
+{
+  "schema": "biznet.server-baseline-execution.v1",
+  "work_order": "BIZNET-SERVER-BASELINE-001",
+  "addendum": "A",
+  "date": "2026-12-09",
+  "status": "complete_with_documented_exceptions",
+  "baseline_verifier": {
+    "schema": "biznet.baseline-verification.v1",
+    "read_only": true,
+    "checks": [
+      {
+        "service": "biznet-workbench.service",
+        "state": "active"
+      },
+      {
+        "service": "biznet-plan-manager.service",
+        "state": "active"
+      },
+      {
+        "service": "redis-server.service",
+        "state": "active"
+      },
+      {
+        "database": "/var/lib/autoscribe/control.sqlite",
+        "integrity": [
+          [
+            "ok"
+          ]
+        ]
+      },
+      {
+        "database": "/var/lib/autoscribe/context.sqlite",
+        "integrity": [
+          [
+            "ok"
+          ]
+        ]
+      },
+      {
+        "database": "/var/lib/autoscribe/ledger.sqlite",
+        "integrity": [
+          [
+            "ok"
+          ]
+        ]
+      },
+      {
+        "database": "/var/lib/autoscribe/effects.sqlite",
+        "integrity": [
+          [
+            "ok"
+          ]
+        ]
+      },
+      {
+        "database": "/var/lib/autoscribe/publication-ledger.sqlite",
+        "integrity": [
+          [
+            "ok"
+          ]
+        ]
+      },
+      {
+        "database": "/opt/autoscribe/model-management/data/training.sqlite",
+        "integrity": [
+          [
+            "ok"
+          ]
+        ]
+      }
+    ],
+    "findings": [],
+    "exceptions": [
+      {
+        "category": "retention",
+        "detail": "Shared interpreter providers and release roots pinned by active capability bindings are infrastructure dependencies; keep them even when older than the software rollback."
+      },
+      {
+        "category": "source_dependency",
+        "detail": "Old generic Templates files required by processing release integrity remain consumer-pinned. Active Publish uses only resolved client package values."
+      },
+      {
+        "category": "contract",
+        "detail": "Retrieve writenew and append are required operations. Existing incomplete client implementation is not retired or falsely reported implemented; no client installation under this order."
+      },
+      {
+        "category": "backups",
+        "detail": "Mixed historical Redis/Control backups are evaluated separately; no secure-eradication claim. No active recovery mechanism selects a historical execution snapshot."
+      },
+      {
+        "category": "historical_backups",
+        "detail": "Mixed Redis snapshots, old Control snapshots and potentially unique configuration/source backups remain secured for separate review. Separable historical job ledgers and execution artifacts are removed."
+      }
+    ]
+  },
+  "functional_checks": {
+    "post": {
+      "/opt/autoscribe/post/releases/98dda65b50edc9236454fee2d219511dfa635a15": "98dda65b50edc9236454fee2d219511dfa635a15",
+      "/opt/autoscribe/post/releases/185ebea70aeaf83cad67432253df610e02092cc4": "185ebea70aeaf83cad67432253df610e02092cc4",
+      "/opt/autoscribe/post/releases/5594807ccfa1f87e46fbf493550421804bdfb248": "5594807ccfa1f87e46fbf493550421804bdfb248"
+    },
+    "publish": {
+      "/opt/autoscribe/publish/releases/d4f89314635cf5eb62cea19f953ae234ae558e27": "d4f89314635cf5eb62cea19f953ae234ae558e27",
+      "/opt/autoscribe/publish/releases/71c489a9def7dcf7797567938d100805caa7dafb": "71c489a9def7dcf7797567938d100805caa7dafb"
+    },
+    "services": {
+      "biznet-workbench.service": "active",
+      "biznet-plan-manager.service": "active",
+      "redis-server.service": "active"
+    },
+    "user_timers": [
+      "active",
+      "active"
+    ],
+    "processing_inflight": {
+      "schema": "autoscribe.manual.v1",
+      "inflight": []
+    },
+    "registered_plan_count": 16,
+    "broken_executable_symlinks": [],
+    "credential_modes": {
+      "/home/jeremy/.secrets.env": "0o600",
+      "/home/jeremy/.config/autoscribe/credentials.env": "0o600",
+      "/etc/autoscribe/effect.key": "0o600",
+      "/home/jeremy/.config/rclone/rclone.conf": "0o600"
+    }
+  },
+  "fonts": {
+    "files_verified": 9,
+    "root": "/opt/autoscribe/publish/fonts",
+    "sha256": {
+      "CormorantGaramond-Medium.ttf": "5c7cd8553eb6ff6d08fc4408bb63744dfc9f70d64dacd6ec194e3048532323e1",
+      "SourceSans3[wght].ttf": "042fe2cc0b933e328410d7acbd0aa6a1873dca5aef81875f4bc214b08825c7b9",
+      "CormorantGaramond-SemiBoldItalic.ttf": "15a0b18268068ed47d2c920671c1cca6637226af132797f3e52716162fe14b6a",
+      "LiberationSerif-Regular.ttf": "8d6951ea5fc4a9656df4802227292c7943186364929f00b97629e70daf228439",
+      "LiberationSerif-Italic.ttf": "2d826fdde37518f7393052764703fc8ec120ef1e19ba49b50fcc6b6186b8aa78",
+      "LiberationSerif-BoldItalic.ttf": "23d013c7c9708b09be7517ddc3bff8322c5dfa16c629a68f6be2a860e2693698",
+      "FreeMono.ttf": "0d9f1656d83b18d53b645533037f154850744467a0d0e1d31c892bb79a978c3b",
+      "CormorantGaramond-SemiBold.ttf": "4fcd2d97820dac2be5f9c24d7fbd264a08f89b16a0d12fcc80541b3fbd44ee92",
+      "LiberationSerif-Bold.ttf": "cfbe3d2edd46ae844b7eb95012f9274776801873e27b2230bbf751645f011888"
+    }
+  },
+  "final_state": {
+    "time": 1796824817.3567545,
+    "databases": {
+      "/var/lib/autoscribe/control.sqlite": {
+        "integrity": [
+          [
+            "ok"
+          ]
+        ],
+        "foreign_key_check": [],
+        "rows": {
+          "instructions": 32,
+          "steps": 21,
+          "step_instructions": 57,
+          "plans": 16,
+          "plan_steps": 28,
+          "control_meta": 7
+        },
+        "logical_sha256": "410cc05f7b9261e094cb140ee6844826786b1085fef05b7ecbce05233de79bfb"
+      },
+      "/var/lib/autoscribe/context.sqlite": {
+        "integrity": [
+          [
+            "ok"
+          ]
+        ],
+        "foreign_key_check": [],
+        "rows": {
+          "context_records": 0,
+          "context_meta": 1
+        },
+        "logical_sha256": "8a18bbfdfb213ba1cd50106c1cd23bfce902574fe47ad55d67c2fac4593003d7"
+      },
+      "/var/lib/autoscribe/ledger.sqlite": {
+        "integrity": [
+          [
+            "ok"
+          ]
+        ],
+        "foreign_key_check": [],
+        "rows": {
+          "calls": 0,
+          "call_keys": 0,
+          "responses": 0,
+          "exports": 0,
+          "ssh_jobs": 0,
+          "enqueue_inputs": 0,
+          "client_applications": 0
+        }
+      },
+      "/var/lib/autoscribe/effects.sqlite": {
+        "integrity": [
+          [
+            "ok"
+          ]
+        ],
+        "foreign_key_check": [],
+        "rows": {
+          "effect_receipts": 0
+        }
+      },
+      "/var/lib/autoscribe/publication-ledger.sqlite": {
+        "integrity": [
+          [
+            "ok"
+          ]
+        ],
+        "foreign_key_check": [],
+        "rows": {
+          "deliveries": 0
+        }
+      },
+      "/opt/autoscribe/model-management/data/training.sqlite": {
+        "integrity": [
+          [
+            "ok"
+          ]
+        ],
+        "foreign_key_check": [],
+        "rows": {
+          "training_input": 20,
+          "retrieval_candidate": 2,
+          "retrieval_chunk": 66,
+          "voice_profile": 1
+        }
+      },
+      "/home/jeremy/.local/share/documentation-index/corpora/Documentation/checkpoints/state.sqlite": {
+        "integrity": [
+          [
+            "ok"
+          ]
+        ],
+        "foreign_key_check": [],
+        "rows": {
+          "documents": 2251,
+          "segments": 0,
+          "operations": 0,
+          "failures": 0
+        }
+      }
+    },
+    "release_roots": {
+      "/opt/autoscribe/services/releases": [
+        "baseline-623a5b05c26f936d6d3282b141f0993031b64e16",
+        "baseline-f080726beb6f027f44e615c0371fc357d77dab71",
+        "publication-ledger-7037f3a27bf2cd969b0d9a523ca5eac2ec47a384",
+        "publication-ledger-82f2408cc7e933894212dd1fee59e0ed8e3dbbe7",
+        "qualified-7e644ad50ee4-7656b1ca2d38b4d99872",
+        "qualified-e03b54d77a87-97bcc44b342cf2b1fc6a"
+      ],
+      "/opt/autoscribe/publish/releases": [
+        "71c489a9def7dcf7797567938d100805caa7dafb",
+        "d4f89314635cf5eb62cea19f953ae234ae558e27"
+      ],
+      "/opt/autoscribe/post/releases": [
+        "185ebea70aeaf83cad67432253df610e02092cc4",
+        "5594807ccfa1f87e46fbf493550421804bdfb248",
+        "98dda65b50edc9236454fee2d219511dfa635a15"
+      ],
+      "/opt/autoscribe/templates/releases": [
+        "1b7ae328c9e7f11e03fbbc375badddb5efd7ad82",
+        "5d3fce141e2e8892e1013d0f48260b9e742a0430"
+      ],
+      "/opt/autoscribe/extensions/releases": [
+        "05a31fb4e375fd8da3d4e51cde928144bc1cfb32",
+        "0f3e241ed6d9fe12b711b50f55405f37970f28ab",
+        "973da68568b3bf82a205d867a1e99e451a36b7cb"
+      ],
+      "/opt/autoscribe/model-management/releases": [
+        "04c12216e0d014d08a7052cd60efa491058e5ae4",
+        "ba8523aa934520bee1df25759ebe1492808c2f49"
+      ],
+      "/opt/agents/releases": [
+        "workbench-0177d8a04786-b1b0861c6281-97bcc44b342cf2b1fc6a",
+        "workbench-182f058f6508-13d16c17d8ba",
+        "workbench-fb4777a35cf1-b1b0861c6281-97bcc44b342cf2b1fc6a"
+      ],
+      "/home/jeremy/.local/share/documentation-index/releases": [
+        "5be69968322bc628bc856eb0125ebf749b68c412"
+      ]
+    },
+    "df": {
+      "rc": 0,
+      "stdout": "Filesystem       1B-blocks        Used   Available Use% Mounted on\n/dev/sda1      62241562624 12546953216 49677832192  21% /",
+      "stderr": ""
+    },
+    "failed_system_units": {
+      "rc": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "listeners": {
+      "rc": 0,
+      "stdout": "Netid State  Recv-Q Send-Q Local Address:Port Peer Address:PortProcess                                                   \nudp   UNCONN 0      0         127.0.0.54:53        0.0.0.0:*    users:((\"systemd-resolve\",pid=330839,fd=16))             \nudp   UNCONN 0      0      127.0.0.53%lo:53        0.0.0.0:*    users:((\"systemd-resolve\",pid=330839,fd=14))             \ntcp   LISTEN 0      2048       127.0.0.1:8765      0.0.0.0:*    users:((\"python\",pid=370732,fd=19))                      \ntcp   LISTEN 0      4096   127.0.0.53%lo:53        0.0.0.0:*    users:((\"systemd-resolve\",pid=330839,fd=15))             \ntcp   LISTEN 0      4096      127.0.0.54:53        0.0.0.0:*    users:((\"systemd-resolve\",pid=330839,fd=17))             \ntcp   LISTEN 0      4096         0.0.0.0:22        0.0.0.0:*    users:((\"sshd\",pid=208685,fd=3),(\"systemd\",pid=1,fd=210))\ntcp   LISTEN 0      511        127.0.0.1:6379      0.0.0.0:*    users:((\"redis-server\",pid=330867,fd=6))                 \ntcp   LISTEN 0      511            [::1]:6379         [::]:*    users:((\"redis-server\",pid=330867,fd=7))                 \ntcp   LISTEN 0      4096            [::]:22           [::]:*    users:((\"sshd\",pid=208685,fd=4),(\"systemd\",pid=1,fd=211))",
+      "stderr": ""
+    },
+    "redis_persistence": {
+      "rc": 0,
+      "stdout": "# Persistence\nloading:0\nasync_loading:0\ncurrent_cow_peak:0\ncurrent_cow_size:0\ncurrent_cow_size_age:0\ncurrent_fork_perc:0.00\ncurrent_save_keys_processed:0\ncurrent_save_keys_total:0\nrdb_changes_since_last_save:0\nrdb_bgsave_in_progress:0\nrdb_last_save_time:1796819283\nrdb_last_bgsave_status:ok\nrdb_last_bgsave_time_sec:0\nrdb_current_bgsave_time_sec:-1\nrdb_saves:10\nrdb_last_cow_size:1134592\nrdb_last_load_keys_expired:0\nrdb_last_load_keys_loaded:68\naof_enabled:1\naof_rewrite_in_progress:0\naof_rewrite_scheduled:0\naof_last_rewrite_time_sec:0\naof_current_rewrite_time_sec:-1\naof_last_bgrewrite_status:ok\naof_rewrites:1\naof_rewrites_consecutive_failures:0\naof_last_write_status:ok\naof_last_cow_size:1232896\nmodule_fork_in_progress:0\nmodule_fork_last_cow_size:0\naof_current_size:546751\naof_base_size:546751\naof_pending_rewrite:0\naof_buffer_length:0\naof_pending_bio_fsync:0\naof_delayed_fsync:0",
+      "stderr": ""
+    },
+    "redis_rdb_check": {
+      "rc": 0,
+      "stdout": "[offset 0] Checking RDB file /var/lib/redis/dump.rdb\n[offset 27] AUX FIELD redis-ver = '7.0.15'\n[offset 41] AUX FIELD redis-bits = '64'\n[offset 53] AUX FIELD ctime = '1796819283'\n[offset 68] AUX FIELD used-mem = '3954024'\n[offset 80] AUX FIELD aof-base = '0'\n[offset 82] Selecting DB ID 0\n[offset 546751] Checksum OK\n[offset 546751] \\o/ RDB looks OK! \\o/\n[info] 35 keys read\n[info] 34 expires\n[info] 0 already expired",
+      "stderr": ""
+    },
+    "redis_aof_check": {
+      "rc": 0,
+      "stdout": "Start checking Multi Part AOF\nStart to check BASE AOF (RDB format).\n[offset 0] Checking RDB file appendonly.aof.3.base.rdb\n[offset 27] AUX FIELD redis-ver = '7.0.15'\n[offset 41] AUX FIELD redis-bits = '64'\n[offset 53] AUX FIELD ctime = '1796819283'\n[offset 68] AUX FIELD used-mem = '4131200'\n[offset 80] AUX FIELD aof-base = '1'\n[offset 82] Selecting DB ID 0\n[offset 546751] Checksum OK\n[offset 546751] \\o/ RDB looks OK! \\o/\n[info] 35 keys read\n[info] 34 expires\n[info] 0 already expired\nRDB preamble is OK, proceeding with AOF tail...\nAOF analyzed: filename=appendonly.aof.3.base.rdb, size=546751, ok_up_to=546751, ok_up_to_line=1, diff=0\nBASE AOF appendonly.aof.3.base.rdb is valid\nStart to check INCR files.\nINCR AOF appendonly.aof.3.incr.aof is empty\nAll AOF files and manifest are valid",
+      "stderr": ""
+    },
+    "logrotate": {
+      "rc": 0,
+      "stdout": "",
+      "stderr": "warning: logrotate in debug mode does nothing except printing debug messages!  Consider using verbose mode (-v) instead if this is not what you want.\n\nreading config file /etc/logrotate.d/autoscribe\nReading state from file: /var/lib/logrotate/status\nAllocating hash table for state file, size 64 entries\nCreating new state\nCreating new state\nCreating new state\nCreating new state\nCreating new state\nCreating new state\nCreating new state\nCreating new state\nCreating new state\nCreating new state\nCreating new state\nCreating new state\nCreating new state\nCreating new state\nCreating new state\nCreating new state\nCreating new state\nCreating new state\nCreating new state\nCreating new state\nCreating new state\nCreating new state\nCreating new state\nCreating new state\nCreating new state\nCreating new state\nCreating new state\nCreating new state\nCreating new state\nCreating new state\n\nHandling 1 logs\n\nrotating pattern: /var/log/autoscribe/*.log /home/jeremy/.local/state/autoscribe/*.log /home/jeremy/.local/share/documentation-index/*.log  after 1 days (30 rotations)\nempty log files are not rotated, log files >= 10485760 are rotated earlier, old logs are removed\nswitching euid from 0 to 1000 and egid from 0 to 1000 (pid 373064)\nconsidering log /var/log/autoscribe/*.log\n  log /var/log/autoscribe/*.log does not exist -- skipping\nCreating new state\nconsidering log /home/jeremy/.local/state/autoscribe/*.log\n  log /home/jeremy/.local/state/autoscribe/*.log does not exist -- skipping\nCreating new state\nconsidering log /home/jeremy/.local/share/documentation-index/*.log\n  log /home/jeremy/.local/share/documentation-index/*.log does not exist -- skipping\nCreating new state\nswitching euid from 1000 to 0 and egid from 1000 to 0 (pid 373064)"
+    },
+    "incoming_entries": [
+      ".handoff.lock"
+    ],
+    "source_workspaces": {
+      "/home/jeremy/autoscribe": false,
+      "/home/jeremy/services": false,
+      "/home/jeremy/common": false,
+      "/home/jeremy/publish": false,
+      "/home/jeremy/agents": false
+    },
+    "redis_key_counts": {
+      "agent:conversation": 34,
+      "post:v1": 1
+    }
+  },
+  "publishing_migration": {
+    "head": "d0b2d8350ff15d4c7adbd33ddbf578f12cb66abd",
+    "old_remote": "/home/jeremy/Dropbox/Repos/publishing.git",
+    "new_remote": "git@github.com:jallanxjallan/publish.git",
+    "branch": "publishing-config",
+    "upstream": "origin/publishing-config",
+    "files_preserved": 50,
+    "local_changes_preserved": true,
+    "pull": "Already up to date.",
+    "software_main_preserved": "71c489a9def7dcf7797567938d100805caa7dafb",
+    "history_preserved": true,
+    "dropbox_repository_untouched": true
+  },
+  "source_commits": {
+    "autoscribe-server": "b8535fb539eff1ecafbaf56c73445bb638da33fc",
+    "autoscribe-services": "3c502add31822a31a221b3bf645b218796fa9c7b",
+    "publish": "d4f89314635cf5eb62cea19f953ae234ae558e27",
+    "publish-client": "7abae2425b38eeae6090fcdcd778abfb3b4e7415",
+    "biznet-client-common": "a6c58ad8b775c2bb4fc95dd2d550b256f79dc0bc",
+    "post": "98dda65b50edc9236454fee2d219511dfa635a15",
+    "biznet-agent": "e9905b49f8437eb2ee594f525963393cfbd5da3a",
+    "autoscribe-client": "c03cb38d7c373b46d30eedf739d9c183159bc4a8"
+  },
+  "source_remote_heads": {
+    "autoscribe-server": {
+      "expected": "b8535fb539eff1ecafbaf56c73445bb638da33fc",
+      "remote_main": "b8535fb539eff1ecafbaf56c73445bb638da33fc",
+      "verified": true
+    },
+    "autoscribe-services": {
+      "expected": "3c502add31822a31a221b3bf645b218796fa9c7b",
+      "remote_main": "3c502add31822a31a221b3bf645b218796fa9c7b",
+      "verified": true
+    },
+    "publish": {
+      "expected": "d4f89314635cf5eb62cea19f953ae234ae558e27",
+      "remote_main": "d4f89314635cf5eb62cea19f953ae234ae558e27",
+      "verified": true
+    },
+    "publish-client": {
+      "expected": "7abae2425b38eeae6090fcdcd778abfb3b4e7415",
+      "remote_main": "7abae2425b38eeae6090fcdcd778abfb3b4e7415",
+      "verified": true
+    },
+    "biznet-client-common": {
+      "expected": "a6c58ad8b775c2bb4fc95dd2d550b256f79dc0bc",
+      "remote_main": "a6c58ad8b775c2bb4fc95dd2d550b256f79dc0bc",
+      "verified": true
+    },
+    "post": {
+      "expected": "98dda65b50edc9236454fee2d219511dfa635a15",
+      "remote_main": "98dda65b50edc9236454fee2d219511dfa635a15",
+      "verified": true
+    },
+    "biznet-agent": {
+      "expected": "e9905b49f8437eb2ee594f525963393cfbd5da3a",
+      "remote_main": "e9905b49f8437eb2ee594f525963393cfbd5da3a",
+      "verified": true
+    },
+    "autoscribe-client": {
+      "expected": "c03cb38d7c373b46d30eedf739d9c183159bc4a8",
+      "remote_main": "c03cb38d7c373b46d30eedf739d9c183159bc4a8",
+      "verified": true
+    }
+  },
+  "tests": [
+    {
+      "check": "Services test_release_policy.py",
+      "passed": 6
+    },
+    {
+      "check": "Publish test_production_retention.py",
+      "passed": 1
+    },
+    {
+      "check": "Publish test_publication_v2.py",
+      "passed": 4
+    },
+    {
+      "check": "publish-client test_provenance.py",
+      "passed": 2
+    },
+    {
+      "check": "Post test_retention.py",
+      "passed": 2
+    },
+    {
+      "check": "Post test_cloudflare.py (mocked)",
+      "passed": 5
+    },
+    {
+      "check": "Agent test_deployment_health.py",
+      "passed": 2
+    },
+    {
+      "check": "Installed Agent test_v21.py (provider-free registration contract)",
+      "passed": 1
+    },
+    {
+      "check": "Changed Python source compilation, git diff --check, Control helper bash -n",
+      "result": "PASS"
+    }
+  ],
+  "protected_state_proofs": [
+    {
+      "databases": [
+        "/var/lib/autoscribe/control.sqlite",
+        "/var/lib/autoscribe/context.sqlite",
+        "/opt/autoscribe/model-management/data/training.sqlite"
+      ],
+      "event": "protected_state_verified",
+      "hashes": {
+        "/opt/autoscribe/model-management/data/training.sqlite": "019d3108c202af0400956f62da1e00c1a8883b796abeda62b72f8d6daa525efc",
+        "/var/lib/autoscribe/context.sqlite": "8a18bbfdfb213ba1cd50106c1cd23bfce902574fe47ad55d67c2fac4593003d7",
+        "/var/lib/autoscribe/control.sqlite": "410cc05f7b9261e094cb140ee6844826786b1085fef05b7ecbce05233de79bfb"
+      },
+      "redis_keys": 35
+    },
+    {
+      "abandoned_candidates": 1,
+      "event": "model_execution_state_reset",
+      "partial_chunks": 0,
+      "path": "/opt/autoscribe/model-management/data/training.sqlite",
+      "preserved_table_hashes": {
+        "retrieval_candidate": "de3a7483765be6641a8e270d82b56cedd8349c5cc2c5c069877d4e9fa42e7482",
+        "retrieval_chunk": "356740260e3cde6500ec09109b6287a454d87ce1f928958ae0ee5e9a6ae207ed",
+        "training_input": "9d8b881f21066f2aa77eba80c2eb9c51bfb0b28aca2af7b45f3b85b21c3ad55a",
+        "voice_profile": "7e64ccd6d96114af77d42b5eafa63b9267aeda651feb943f9c73a2be992d984d"
+      }
+    },
+    {
+      "event": "research_execution_state_reset",
+      "path": "/home/jeremy/.local/share/documentation-index/corpora/Documentation/checkpoints/state.sqlite",
+      "preserved_table_hashes": {
+        "documents": "e316ed6cb38a9c44503fa9cc69c3824a9d6a92c2f34e8370ee92d1035b0fe42c",
+        "segments": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "removed_rows": {
+        "failures": 0,
+        "operations": 1
+      }
+    },
+    {
+      "corpus_documents_and_segments_preserved": true,
+      "databases": {
+        "/var/lib/autoscribe/context.sqlite": "8a18bbfdfb213ba1cd50106c1cd23bfce902574fe47ad55d67c2fac4593003d7",
+        "/var/lib/autoscribe/control.sqlite": "410cc05f7b9261e094cb140ee6844826786b1085fef05b7ecbce05233de79bfb"
+      },
+      "event": "protected_service_state_verified",
+      "redis_keys": 35,
+      "training_inputs_and_ready_models_preserved": true
+    }
+  ],
+  "storage": {
+    "initial_used_bytes": 14952075264,
+    "final_used_bytes": 12546953216,
+    "net_reclaimed_bytes": 2405122048,
+    "known_removed_apparent_bytes": 1889322832,
+    "accounting_limit": "Apparent bytes are not physical savings; hardlinks, SQLite compaction, journal rotation, new releases and logs affect df. Publish prune per-root byte totals were not retained."
+  },
+  "action_counts": {
+    "quiesce_wrapper": 4,
+    "stop_timer": 2,
+    "stop_service": 2,
+    "sqlite_job_reset": 9,
+    "sqlite_compacted": 3,
+    "redis_job_key_removed": 23,
+    "remove_directory": 105,
+    "remove_file": 519,
+    "protected_state_verified": 1,
+    "redis_persistence_rebuilt": 1,
+    "restore_wrapper": 4,
+    "restore_service": 4,
+    "restore_timer": 4,
+    "reset_completed": 1,
+    "restore_pinned_resource": 4,
+    "model_source_manifest_added": 4,
+    "git_adapter_replaced": 1,
+    "post_release_prepared": 1,
+    "release_removed": 175,
+    "release_policy": 3,
+    "deployment_stdout": 1,
+    "post_release_activated": 1,
+    "generic_templates_activated": 1,
+    "install_maintenance_entrypoint": 8,
+    "quiesce_timer": 2,
+    "quiesce_service": 2,
+    "gate_submission_entrypoint": 10,
+    "empty_execution_state_rechecked": 1,
+    "model_execution_state_reset": 1,
+    "research_execution_state_reset": 1,
+    "remove_tree": 26,
+    "remove_empty_directory": 2,
+    "release_inventory": 8,
+    "logging_policy_installed": 1,
+    "logrotate_policy_verified": 1,
+    "journal_limits_configured": 1,
+    "journal_rotation_completed": 1,
+    "protected_service_state_verified": 1,
+    "restore_entrypoint_mode": 10,
+    "global_cleanup_completed": 1,
+    "read_only_role_probe": 4,
+    "requalify_rollback_receipt": 1,
+    "consolidate_plan_manager": 1,
+    "repair_control_sync": 1,
+    "version_plan_manager_unit": 1,
+    "publish_activated": 1,
+    "workbench_activated": 1,
+    "source_history_preserved": 17,
+    "publishing_remote_migrated": 1,
+    "remove_task_temporary_tree": 1,
+    "source_main_verified": 8
+  },
+  "action_log": {
+    "path": "BIZNET-SERVER-BASELINE-001-actions.ndjson",
+    "lines": 987,
+    "sha256": "0ed220e997984a41d6c5aca488eacd101eb8556bae117571c3d5dbf0c67f4cd8"
+  },
+  "production_exercises": {
+    "synthetic_jobs": 0,
+    "paid_model_calls": 0,
+    "publication_renders": 0,
+    "website_publishes": 0,
+    "dropbox_writes": 0,
+    "client_package_installs": 0
+  },
+  "installed_maintenance_source_commit": "623a5b05c26f936d6d3282b141f0993031b64e16",
+  "core_current": "qualified-e03b54d77a87-97bcc44b342cf2b1fc6a",
+  "core_rollback": "qualified-7e644ad50ee4-7656b1ca2d38b4d99872",
+  "core_rollback_checks": "Checksum-verifying outer launcher: client index --inflight empty; control plans lists 16",
+  "agent_qualified_pair": [
+    {
+      "release": "/opt/agents/releases/workbench-fb4777a35cf1-b1b0861c6281-97bcc44b342cf2b1fc6a",
+      "complete": true,
+      "components": 10
+    },
+    {
+      "release": "/opt/agents/releases/workbench-0177d8a04786-b1b0861c6281-97bcc44b342cf2b1fc6a",
+      "complete": true,
+      "components": 10
+    }
+  ]
+}
