@@ -1,9 +1,11 @@
 from pathlib import Path
-import hashlib,json,tempfile,unittest
+import hashlib,json,tempfile,unittest,sqlite3
+from unittest.mock import patch
 import release_policy as policy
 
 class ReleaseSafety(unittest.TestCase):
  def test_active_verified_rollback_dependency_and_unknown_survive(self):
+  units=patch.object(policy,'transient_unit_references',return_value=[]);units.start();self.addCleanup(units.stop)
   with tempfile.TemporaryDirectory() as temporary:
    root=Path(temporary)/'releases';root.mkdir();dependency=Path(temporary)/'deps'/'releases';dependency.mkdir(parents=True)
    def release(parent,name,extra=None):
@@ -23,4 +25,19 @@ class ReleaseSafety(unittest.TestCase):
    self.assertFalse(policy.verified(root))
  def test_arbitrary_root_is_rejected(self):
   with self.assertRaisesRegex(ValueError,'Unrecognized'):policy.plan(Path('/tmp'))
+class JobPins(unittest.TestCase):
+ def test_recoverable_job_pins_its_accepting_release_and_resources(self):
+  with tempfile.TemporaryDirectory() as work:
+   root=Path(work);job=root/'dispatch';job.mkdir()
+   selected='/opt/autoscribe/services/releases/qualified-'+'a'*12+'-'+'b'*20
+   (job/'execution-release.json').write_text(json.dumps({'executable':selected+'/app/bin/asc','environment':['EXTENSIONS_ROOT=/opt/autoscribe/extensions/releases/'+'c'*40]}))
+   refs=list(policy.job_references(root,root/'missing.sqlite'))
+   self.assertIn(selected+'/app/bin/asc',refs)
+   self.assertIn('/opt/autoscribe/extensions/releases/'+'c'*40,refs)
+ def test_missing_accepted_job_binding_blocks_pruning(self):
+  with tempfile.TemporaryDirectory() as work:
+   root=Path(work);db=root/'ledger.sqlite'
+   with sqlite3.connect(db) as c:
+    c.execute('create table ssh_jobs(dispatch_id text,state text)');c.execute("insert into ssh_jobs values('accepted','running')")
+   with self.assertRaisesRegex(ValueError,'defer pruning'):list(policy.job_references(root,db))
 if __name__=='__main__':unittest.main()

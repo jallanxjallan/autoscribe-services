@@ -7,6 +7,7 @@ import json
 import os
 import re
 import shutil
+import sqlite3
 import subprocess
 
 ROOTS=tuple(Path(p) for p in ('/opt/autoscribe/services/releases','/opt/autoscribe/publish/releases','/opt/autoscribe/post/releases','/opt/autoscribe/templates/releases','/opt/autoscribe/extensions/releases','/opt/autoscribe/model-management/releases','/opt/agents/releases','/home/jeremy/.local/share/documentation-index/releases'))
@@ -56,12 +57,70 @@ def verified(root):
     return checked>0
 
 
+LIVE_INCOMING=Path('/home/jeremy/incoming')
+LIVE_LEDGER=Path('/var/lib/autoscribe/ledger.sqlite')
+
+
+def job_references(incoming=None,ledger=None):
+    incoming=LIVE_INCOMING if incoming is None else incoming
+    ledger=LIVE_LEDGER if ledger is None else ledger
+    if ledger.exists():
+        with sqlite3.connect(ledger.as_uri()+'?mode=ro',uri=True) as db:
+            tables={row[0] for row in db.execute("select name from sqlite_master where type='table'")}
+            if 'ssh_jobs' in tables:
+                for (identity,) in db.execute("select dispatch_id from ssh_jobs where state!='cleaned'"):
+                    if not (incoming/identity/'execution-release.json').is_file():
+                        raise ValueError('An uncleaned processing job has no verifiable release binding; defer pruning')
+    if not incoming.exists():return
+    for path in incoming.iterdir():
+        if not path.is_dir() or path.is_symlink():continue
+        execution=path/'execution-release.json'
+        if execution.exists():
+            if execution.is_symlink():raise ValueError('Unsafe processing release binding; defer pruning')
+            yield from references(json.loads(execution.read_text()))
+        status=path/'.publish-status.json'
+        if status.exists():
+            if status.is_symlink():raise ValueError('Unsafe publishing receipt; defer pruning')
+            state=json.loads(status.read_text())
+            if state.get('work_cleaned'):continue
+            context=path/'publication-context.json'
+            if not context.is_file() or context.is_symlink():
+                raise ValueError('Publishing recovery ownership is uncertain; defer pruning')
+            value=json.loads(context.read_text());release=value.get('release')
+            if not isinstance(release,str) or not re.fullmatch('[a-f0-9]{40}',release):
+                raise ValueError('Invalid publishing release binding; defer pruning')
+            yield '/opt/autoscribe/publish/releases/'+release
+            yield from references(value)
+
+
+
+def transient_unit_references():
+    prefix=[] if os.geteuid()!=0 else ['/usr/sbin/runuser','-u','jeremy','--','/usr/bin/env','XDG_RUNTIME_DIR=/run/user/1000']
+    command=prefix+['/usr/bin/systemctl','--user']
+    result=subprocess.run(command+['list-units','--all','--no-legend','--plain','asc-*','publish-*','post-*','documentation-index-*'],capture_output=True,text=True,timeout=15)
+    if result.returncode:raise ValueError('Cannot inspect transient execution units; defer pruning')
+    for line in result.stdout.splitlines():
+        name=line.split()[0]
+        state=subprocess.run(command+['show',name,'-p','ActiveState','-p','Job','-p','ExecStart'],capture_output=True,text=True,timeout=10)
+        if state.returncode:raise ValueError('Cannot inspect a transient execution binding; defer pruning')
+        fields=dict(value.split('=',1) for value in state.stdout.splitlines() if '=' in value)
+        if fields.get('ActiveState') in ('active','activating','reloading','deactivating') or fields.get('Job','') not in ('','0','0 /'):
+            yield from references(fields.get('ExecStart',''))
+
+
 def seeds(roots=ROOTS):
     keep=set();reasons={}
     def add(path,reason):
         p=release_for(path,roots)
         if '/.venv/' in str(path):reason='interpreter provider'
         if p and p.exists():keep.add(p);reasons.setdefault(str(p),[]).append(reason)
+    for path in job_references():add(path,'active or recoverable job binding')
+    for path in transient_unit_references():add(path,'active or queued transient unit')
+    for process in Path('/proc').glob('[0-9]*'):
+        try:
+            for value in (process/'cmdline').read_bytes().split(b'\0'):
+                for path in references(value.decode(errors='replace')):add(path,'running process')
+        except (PermissionError,FileNotFoundError,ProcessLookupError):continue
     for root in roots:
         current=root.parent/'current'
         if current.is_symlink():add(current.resolve(),'active selection')
@@ -131,12 +190,16 @@ def remove_release(path):
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--root',type=Path,required=True);parser.add_argument('--keep',type=Path,action='append',default=[]);parser.add_argument('--apply',action='store_true');args=parser.parse_args()
-    paths,reasons=plan(args.root,args.keep)
+    try:paths,reasons=plan(args.root,args.keep)
+    except (OSError,ValueError) as error:
+        print(json.dumps(dict(event='release_pruning_deferred',root=str(args.root),reason=str(error))),flush=True);return
     for path in paths:
         # Recompute immediately before each deletion. Callers hold their existing
         # deployment guard; live dependency changes cause conservative retention.
         if args.apply:
-            current,_=plan(args.root,args.keep)
+            try:current,_=plan(args.root,args.keep)
+            except (OSError,ValueError) as error:
+                print(json.dumps(dict(event='release_pruning_deferred',root=str(args.root),reason=str(error))),flush=True);return
             if path not in current:continue
             print(json.dumps(remove_release(path)),flush=True)
         else:print(json.dumps(dict(event='release_candidate',path=str(path))),flush=True)
