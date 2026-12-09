@@ -8,8 +8,6 @@ import sys
 from contextlib import closing
 from pathlib import Path
 
-import yaml
-
 ROOT = Path("/opt/autoscribe/model-management")
 MAX_PACKAGE = 4_194_304
 SHA256 = re.compile(r"[0-9a-f]{64}")
@@ -58,43 +56,17 @@ def validate(receipt, raw):
     return record
 
 
-def frontmatter(markdown):
-    match = re.match(r"\A(?:\ufeff)?---\r?\n(.*?)^---(?:\r?\n|$)", markdown, re.M | re.S)
-    if match is None:
-        raise ValueError("Training frontmatter is required")
-    return match[0], yaml.safe_load(match[1]), markdown[match.end():]
-
-
 def store(database, receipt, raw):
     record = validate(receipt, raw)
-    front, metadata, _ = frontmatter(record["raw_markdown"])
-    resolved_front, _, resolved_body = frontmatter(record["content"])
-    slug = record["metadata"].get("slug")
-    if (not isinstance(slug, str) or not re.fullmatch(r"nte_[0-9A-HJKMNP-TV-Z]{16}", slug)
-            or not isinstance(metadata, dict) or slug != metadata.get("slug")):
-        raise ValueError("Invalid training slug or slug mismatch")
-    if front != resolved_front or not resolved_body.strip():
-        raise ValueError("Resolved training must preserve frontmatter and contain prose")
-    # The receipt fingerprints the canonical source record reconstructed by
-    # source_record. Dropbox paths and transfer manifests are outside that record.
-    with closing(sqlite3.connect(database, timeout=30)) as db, db:
-        db.execute("BEGIN IMMEDIATE")
+    with closing(sqlite3.connect(database)) as db, db:
         db.execute("""CREATE TABLE IF NOT EXISTS training_input (
             receipt TEXT PRIMARY KEY, dataset TEXT NOT NULL, classification TEXT NOT NULL,
             package BLOB NOT NULL, accepted_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
         )""")
-        existing = db.execute("""SELECT receipt FROM training_input
-            WHERE json_extract(CAST(package AS TEXT), '$.metadata.slug') = ?""", (slug,)).fetchone()
-        if existing is not None and existing[0] != receipt:
-            raise ValueError(f"Training identity conflict for {slug}: accepted receipt {existing[0]}")
-        db.execute("""CREATE UNIQUE INDEX IF NOT EXISTS training_source_slug
-            ON training_input (json_extract(CAST(package AS TEXT), '$.metadata.slug'))""")
-        if existing is not None:
-            return False
-        db.execute("""INSERT INTO training_input(receipt, dataset, classification, package)
-            VALUES (?, ?, ?, ?)""",
+        cursor = db.execute("""INSERT INTO training_input(receipt, dataset, classification, package)
+            VALUES (?, ?, ?, ?) ON CONFLICT(receipt) DO NOTHING""",
             (receipt, record["metadata"]["dataset"], record["metadata"]["classification"], raw))
-        return True
+        return cursor.rowcount == 1
 
 
 def retrieve(database, receipt):
@@ -143,5 +115,5 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except (ValueError, UnicodeError, AttributeError, KeyError, TypeError, OSError, yaml.YAMLError, sqlite3.Error, subprocess.SubprocessError) as exc:
+    except (ValueError, UnicodeError, AttributeError, KeyError, TypeError, OSError, sqlite3.Error, subprocess.SubprocessError) as exc:
         sys.exit(f"Training intake: {exc}")
