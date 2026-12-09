@@ -1,0 +1,376 @@
+{
+  "schema": "biznet.server-baseline.v1",
+  "work_order": "BIZNET-SERVER-BASELINE-001",
+  "date": "2026-12-09",
+  "inventory_only": true,
+  "authoritative_repository": "https://github.com/jallanxjallan/autoscribe-services",
+  "components": [
+    {
+      "name": "AutoScribe processing",
+      "purpose": "Explicit Dispatch execution and Retrieve acknowledgments",
+      "classification": "ACTIVE",
+      "owner": "AutoScribe processing",
+      "source_repository": "https://github.com/jallanxjallan/autoscribe-server",
+      "required_paths": [
+        "/opt/autoscribe/app",
+        "/opt/autoscribe/services/current",
+        "/home/jeremy/.local/bin/asc"
+      ],
+      "services": [],
+      "persistent_data": [
+        "/var/lib/autoscribe/ledger.sqlite",
+        "/var/lib/autoscribe/effects.sqlite"
+      ],
+      "transient_data": [
+        "/home/jeremy/incoming"
+      ],
+      "retention": "Unretrieved results preserved until acknowledgment or abandonment; cleaned payloads removed; minimal identity rows retain existing deduplication contract until a reviewed finite-retention migration",
+      "deployment": "existing immutable release lifecycle",
+      "recovery": "existing owning application interface; no synthetic job required"
+    },
+    {
+      "name": "Supporting Services",
+      "purpose": "Native processing primitives and publication timestamp ledger",
+      "classification": "ACTIVE",
+      "owner": "Supporting Services",
+      "source_repository": "https://github.com/jallanxjallan/autoscribe-services",
+      "required_paths": [
+        "/var/lib/autoscribe/publication-ledger.sqlite",
+        "/home/jeremy/.local/bin/publication-ledger"
+      ],
+      "services": [],
+      "persistent_data": [
+        "/etc/autoscribe/services.toml",
+        "/etc/autoscribe/effect.key",
+        "/var/lib/autoscribe/effects.sqlite"
+      ],
+      "transient_data": [],
+      "retention": "active, verified predecessor and live dependency closure",
+      "deployment": "existing immutable release lifecycle",
+      "recovery": "existing owning application interface; no synthetic job required"
+    },
+    {
+      "name": "Control catalogue",
+      "purpose": "Registered plans, steps and agent instructions",
+      "classification": "REQUIRED-STATE",
+      "owner": "Control catalogue",
+      "source_repository": "https://github.com/jallanxjallan/autoscribe-control",
+      "required_paths": [
+        "/var/lib/autoscribe/control.sqlite",
+        "/home/jeremy/Repos/control.git"
+      ],
+      "services": [],
+      "persistent_data": [
+        "/var/lib/autoscribe/control.sqlite",
+        "/home/jeremy/Repos/control.git"
+      ],
+      "transient_data": [],
+      "retention": "Owning catalogue lifecycle; never inferred disposable by age",
+      "deployment": "existing immutable release lifecycle",
+      "recovery": "existing owning application interface; no synthetic job required"
+    },
+    {
+      "name": "Workbench",
+      "purpose": "Conversational agent and registered capability execution",
+      "classification": "ACTIVE",
+      "owner": "Workbench",
+      "source_repository": "https://github.com/jallanxjallan/biznet-agent",
+      "required_paths": [
+        "/opt/agents/releases",
+        "/home/jeremy/.local/bin/deploy-agent"
+      ],
+      "services": [
+        "biznet-workbench.service"
+      ],
+      "persistent_data": [
+        "Redis agent:*",
+        "/home/jeremy/.config/autoscribe/credentials.env"
+      ],
+      "transient_data": [],
+      "retention": "active, verified predecessor and live dependency closure",
+      "deployment": "existing immutable release lifecycle",
+      "recovery": "existing owning application interface; no synthetic job required"
+    },
+    {
+      "name": "Plan Manager",
+      "purpose": "Local plan/catalogue command service",
+      "classification": "ACTIVE",
+      "owner": "Plan Manager",
+      "source_repository": "https://github.com/jallanxjallan/biznet-agent",
+      "required_paths": [
+        "/opt/agents/opencode-boundary"
+      ],
+      "services": [
+        "biznet-plan-manager.service"
+      ],
+      "persistent_data": [
+        "/var/lib/autoscribe/control.sqlite"
+      ],
+      "transient_data": [],
+      "retention": "active, verified predecessor and live dependency closure",
+      "deployment": "existing immutable release lifecycle",
+      "recovery": "existing owning application interface; no synthetic job required"
+    },
+    {
+      "name": "Publish",
+      "purpose": "Resolved package validation, rendering and verified delivery",
+      "classification": "ACTIVE",
+      "owner": "Publish",
+      "source_repository": "https://github.com/jallanxjallan/publish",
+      "required_paths": [
+        "/opt/autoscribe/publish/current",
+        "/opt/autoscribe/publish/fonts",
+        "/home/jeremy/.local/bin/publish-submit"
+      ],
+      "services": [],
+      "persistent_data": [],
+      "transient_data": [
+        "/home/jeremy/incoming/publish-*"
+      ],
+      "retention": "Payloads removed at verified delivery or bounded terminal failure; cleaned managed receipts expire after 30 days through existing recovery timer",
+      "deployment": "existing immutable release lifecycle",
+      "recovery": "existing owning application interface; no synthetic job required"
+    },
+    {
+      "name": "Post",
+      "purpose": "Website rendering and delivery; current website URL inventory",
+      "classification": "ACTIVE",
+      "owner": "Post",
+      "source_repository": "https://github.com/jallanxjallan/post",
+      "required_paths": [
+        "/opt/autoscribe/post/current",
+        "/opt/autoscribe/post/runtime"
+      ],
+      "services": [],
+      "persistent_data": [
+        "Redis post:v1:jeremyallan.com:public-urls"
+      ],
+      "transient_data": [
+        "/home/jeremy/.local/state/post"
+      ],
+      "retention": "Temporary render workspace removed by context manager; completed/failed receipts expire after 30 days; rollback-uncertain paused jobs preserved",
+      "deployment": "existing immutable release lifecycle",
+      "recovery": "existing owning application interface; no synthetic job required"
+    },
+    {
+      "name": "Extensions",
+      "purpose": "Registered processing capabilities and generic resource scripts",
+      "classification": "ACTIVE",
+      "owner": "Extensions",
+      "source_repository": "https://github.com/jallanxjallan/extensions",
+      "required_paths": [
+        "/opt/autoscribe/extensions/releases"
+      ],
+      "services": [],
+      "persistent_data": [
+        "Active immutable capability registry"
+      ],
+      "transient_data": [],
+      "retention": "Active, predecessor where verifiable, and all live consumer-pinned releases",
+      "deployment": "existing immutable release lifecycle",
+      "recovery": "existing owning application interface; no synthetic job required"
+    },
+    {
+      "name": "Generic Templates",
+      "purpose": "Nonpublishing resources required by pinned processing releases",
+      "classification": "ACTIVE",
+      "owner": "Generic Templates",
+      "source_repository": "https://github.com/jallanxjallan/templates",
+      "required_paths": [
+        "/opt/autoscribe/templates/releases"
+      ],
+      "services": [],
+      "persistent_data": [],
+      "transient_data": [],
+      "retention": "Active and consumer-pinned dependency roots; no publication configuration authority",
+      "deployment": "existing immutable release lifecycle",
+      "recovery": "existing owning application interface; no synthetic job required"
+    },
+    {
+      "name": "Shared infrastructure",
+      "purpose": "Pure common contracts bundled with immutable releases",
+      "classification": "ACTIVE",
+      "owner": "Shared infrastructure",
+      "source_repository": "https://github.com/jallanxjallan/biznet-common",
+      "required_paths": [
+        "/opt/autoscribe/.venv/bin/python"
+      ],
+      "services": [],
+      "persistent_data": [],
+      "transient_data": [],
+      "retention": "Versioned with consuming release; no duplicate source checkout required",
+      "deployment": "existing immutable release lifecycle",
+      "recovery": "existing owning application interface; no synthetic job required"
+    },
+    {
+      "name": "Model Management",
+      "purpose": "Durable training corpus and retrieval candidate models",
+      "classification": "ACTIVE",
+      "owner": "Model Management",
+      "source_repository": "https://github.com/jallanxjallan/autoscribe-services",
+      "required_paths": [
+        "/opt/autoscribe/model-management/current",
+        "/opt/autoscribe/model-management/data/training.sqlite"
+      ],
+      "services": [],
+      "persistent_data": [
+        "/opt/autoscribe/model-management/data/training.sqlite"
+      ],
+      "transient_data": [],
+      "retention": "Training and candidate corpus lifecycle; never reset as historical job payload",
+      "deployment": "existing immutable release lifecycle",
+      "recovery": "existing owning application interface; no synthetic job required",
+      "source_path": "scripts/train-submit.py, scripts/train-candidate.py, scripts/dropbox_package.py"
+    },
+    {
+      "name": "Documentation research corpus",
+      "purpose": "Manual extraction, embeddings, BERTopic models and checkpointed corpus progress",
+      "classification": "ACTIVE",
+      "owner": "Documentation research corpus",
+      "source_repository": "https://github.com/jallanxjallan/documentation-index",
+      "required_paths": [
+        "/home/jeremy/.local/share/documentation-index/current",
+        "/home/jeremy/.local/share/documentation-index/venv/bin/python",
+        "/home/jeremy/.local/share/documentation-index/corpora"
+      ],
+      "services": [],
+      "persistent_data": [
+        "/home/jeremy/.local/share/documentation-index/corpora"
+      ],
+      "transient_data": [],
+      "retention": "Explicit corpus lifecycle; preserved source, embeddings, models and checkpoints",
+      "deployment": "Existing manual isolated-server installation; release retention verifier flags excess",
+      "recovery": "existing owning application interface; no synthetic job required"
+    },
+    {
+      "name": "Redis",
+      "purpose": "Shared durable service state and scoped job indexes",
+      "classification": "ACTIVE",
+      "owner": "Redis",
+      "source_repository": "https://github.com/jallanxjallan/biznet-common",
+      "required_paths": [
+        "/var/lib/redis"
+      ],
+      "services": [
+        "redis-server.service"
+      ],
+      "persistent_data": [
+        "/var/lib/redis/dump.rdb",
+        "/var/lib/redis/appendonlydir"
+      ],
+      "transient_data": [],
+      "retention": "Owning namespace lifecycle; no database flush. BGSAVE and BGREWRITEAOF after authorized job reset.",
+      "deployment": "existing immutable release lifecycle",
+      "recovery": "existing owning application interface; no synthetic job required"
+    }
+  ],
+  "application_directories": {
+    "/opt/autoscribe": [
+      "services",
+      "publish",
+      "post",
+      "templates",
+      "extensions",
+      "model-management",
+      "app"
+    ],
+    "/opt/agents": [
+      "releases",
+      "opencode-boundary"
+    ],
+    "/home/jeremy": [
+      "Backups",
+      "Repos",
+      "incoming",
+      "Desktop",
+      "client-release",
+      "agents"
+    ]
+  },
+  "executables": [
+    "asc",
+    "bat",
+    "biznet-baseline",
+    "biznet-release-prune",
+    "control-sync",
+    "deploy-agent",
+    "deploy-capabilities",
+    "documentation-index",
+    "env",
+    "env.fish",
+    "fd",
+    "git.py",
+    "github-readonly-ssh",
+    "pandoc",
+    "plans",
+    "publication-ledger",
+    "publish-submit",
+    "python3.13",
+    "rclone",
+    "uv",
+    "uvx",
+    "zoxide"
+  ],
+  "system_application_units": [
+    "biznet-workbench.service",
+    "biznet-plan-manager.service",
+    "post-recovery.service",
+    "post-recovery.timer",
+    "publish-recovery.service",
+    "publish-recovery.timer"
+  ],
+  "application_configuration": [
+    "/etc/autoscribe/services.toml",
+    "/etc/autoscribe/effect.key",
+    "/etc/autoscribe/typst.conf"
+  ],
+  "durable_databases": [
+    "/var/lib/autoscribe/control.sqlite",
+    "/var/lib/autoscribe/context.sqlite",
+    "/var/lib/autoscribe/ledger.sqlite",
+    "/var/lib/autoscribe/effects.sqlite",
+    "/var/lib/autoscribe/publication-ledger.sqlite",
+    "/opt/autoscribe/model-management/data/training.sqlite"
+  ],
+  "publication_configuration": {
+    "authoritative_location": "Client ~/Publishing",
+    "repository": "https://github.com/jallanxjallan/publish",
+    "branch": "publishing-config",
+    "server_resolution": false,
+    "software_branch": "main"
+  },
+  "backup_indexing": {
+    "general_backup_or_filesystem_index_consumer": "None found in inspected installed executables, system/user timers and cron",
+    "explicit_exclusions_required_for_future_manual_consumers": [
+      "/home/jeremy/incoming",
+      "/home/jeremy/.local/state/post",
+      "/tmp",
+      "reproducible caches",
+      "superseded releases"
+    ],
+    "cache_tag_alone_sufficient": false
+  },
+  "logging": {
+    "application_file_logs": "daily rotation; 30 days; 10 MiB size trigger",
+    "journal": "30 days; persistent maximum 256 MiB; runtime maximum 64 MiB",
+    "source_policy": "config/autoscribe-logrotate.conf and config/biznet-journald.conf"
+  },
+  "exceptions": [
+    {
+      "category": "retention",
+      "detail": "Shared interpreter providers and release roots pinned by active capability bindings are infrastructure dependencies; keep them even when older than the software rollback."
+    },
+    {
+      "category": "source_dependency",
+      "detail": "Old generic Templates files required by processing release integrity remain consumer-pinned. Active Publish uses only resolved client package values."
+    },
+    {
+      "category": "contract",
+      "detail": "Retrieve writenew and append are required operations. Existing incomplete client implementation is not retired or falsely reported implemented; no client installation under this order."
+    },
+    {
+      "category": "backups",
+      "detail": "Mixed historical Redis/Control backups are evaluated separately; no secure-eradication claim. No active recovery mechanism selects a historical execution snapshot."
+    }
+  ]
+}

@@ -96,3 +96,13 @@ never consumes newer source edits or a changed server rendering release. Repeati
 the operation with the same token is idempotent for interrupted file cleanup.
 Updates are scoped to the selected application/source/destination even when a
 batch shares a token. No artifact content or clipboard data enters the server ledger.
+
+## Production baseline and retention
+
+`biznet-server-baseline.yaml` is a version-controlled inventory, never a runtime configuration source. `scripts/biznet_baseline.py` compares the host with it and only reports discrepancies. The installed `biznet-baseline` command runs the same verifier.
+
+Successful deployment invokes `biznet-release-prune` under the owning deployment guard, keeping the selected release, its verified predecessor and the live dependency closure. Interpreter-provider releases and capability-pinned roots remain explicit dependencies. Unknown release directory names are reported for review, never inferred obsolete.
+
+The old native-only `scripts/install-server.sh` has been retired: it could replace the shared current selection without a qualified processing release. Use the existing `autoscribe-server/install-release.py` or `biznet-agent/manual_deploy.py` lifecycle. All Git operations use `git.py`.
+
+`config/autoscribe-logrotate.conf` uses the existing logrotate timer; `config/biznet-journald.conf` supplies bounded limits for the existing journal. There is no housekeeping daemon. No backup/indexing consumer scans transient workspaces on the inspected host. Future manual backup/index tasks must explicitly exclude incoming, rendering, staging and deployment scratch roots; a cache tag alone is not an exclusion guarantee.
