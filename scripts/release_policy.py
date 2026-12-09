@@ -23,16 +23,21 @@ def release_for(path, roots=ROOTS):
     return None
 
 
-def references(value):
+def references(value,roots=ROOTS):
     if isinstance(value,dict):
         for key,item in value.items():
             if key not in IGNORE:
-                yield from references(str(key));yield from references(item)
+                yield from references(str(key),roots);yield from references(item,roots)
     elif isinstance(value,list):
-        for item in value:yield from references(item)
+        for item in value:yield from references(item,roots)
     elif isinstance(value,str):
         if value.startswith('/') and not any(c.isspace() for c in value):yield value
+        if len(value)<128 and '/' not in value and not any(c.isspace() for c in value):
+            for root in roots:
+                if (root/value).is_dir():yield str(root/value)
         for match in PATTERN.finditer(value):yield match.group()
+        for root in roots:
+            for match in re.finditer(re.escape(str(root))+r'''/[^\s"'<>;,)]+''',value):yield match.group()
 
 
 def verified(root):
@@ -112,6 +117,7 @@ def seeds(roots=ROOTS):
     keep=set();reasons={}
     def add(path,reason):
         p=release_for(path,roots)
+        if p is None:p=release_for(Path(path).resolve(),roots)
         if '/.venv/' in str(path):reason='interpreter provider'
         if p and p.exists():keep.add(p);reasons.setdefault(str(p),[]).append(reason)
     for path in job_references():add(path,'active or recoverable job binding')
@@ -133,9 +139,27 @@ def seeds(roots=ROOTS):
                 try:
                     for path in references(p.read_text()):add(path,'installed service or executable')
                 except (UnicodeError,PermissionError):continue
+    # Matching deployment receipts may designate a freshly requalified rollback,
+    # whose timestamp is newer than the active package. Never substitute a stale
+    # predecessor merely because it is older on disk.
+    explicit=set()
+    for receipt in Path('/var/backups').glob('autoscribe-manual-*-previous.json'):
+        try:
+            data=json.loads(receipt.read_text())
+            active=Path(data['target_agent']);runtime=Path(data['target_runtime'])
+            prior=Path(data['previous_agent']);old_runtime=Path(data['previous_runtime'])
+            if active not in keep or runtime not in keep:continue
+            if release_for(prior,roots)!=prior or release_for(old_runtime,roots)!=old_runtime:continue
+            if not verified(prior) or not verified(old_runtime):continue
+            descriptor=json.loads((prior/'capability-contracts.json').read_text())
+            if descriptor.get('runtime_release')!=old_runtime.name:continue
+            add(prior,'matching verified rollback receipt');add(old_runtime,'matching verified rollback runtime')
+            explicit.add(active)
+        except (OSError,ValueError,KeyError):continue
     # One verified predecessor per active software family. Shared resource roots
     # without own manifests are pinned by consumers and explicit deployment keeps.
     for active in list(keep):
+        if active in explicit or 'matching verified rollback receipt' in reasons.get(str(active),[]):continue
         if (active/'.venv').is_dir():continue  # Required interpreter provider, not another application version.
         prefix=next((prefix for prefix in ('workbench-','plan-manager-','qualified-','publication-ledger-','baseline-') if active.name.startswith(prefix)),'')
         siblings=sorted((p for p in active.parent.iterdir() if p.is_dir() and not p.is_symlink() and p!=active and (not prefix or p.name.startswith(prefix)) and p.stat().st_mtime<=active.stat().st_mtime),key=lambda p:p.stat().st_mtime,reverse=True)
@@ -152,10 +176,26 @@ def closure(keep,reasons,roots=ROOTS):
         for name in ('manifest.json','release-manifest.json','runtime-bindings.json','capability-contracts.json'):
             p=root/name
             if not p.is_file():continue
-            for path in references(json.loads(p.read_text())):
+            for path in references(json.loads(p.read_text()),roots):
                 target=release_for(path,roots)
+                if target is None:target=release_for(Path(path).resolve(),roots)
                 if target and target.exists() and target not in keep:
                     keep.add(target);pending.append(target);reasons.setdefault(str(target),[]).append('dependency of '+str(root))
+        # Runtime roots can also be pinned in executable code (older Plan Manager
+        # packages do this), not just in JSON descriptors. Ignore tests and docs.
+        for p in root.rglob('*'):
+            relative=p.relative_to(root)
+            if (not p.is_file() or p.is_symlink() or p.stat().st_size>262144
+                    or any(part in ('tests','__pycache__','.venv','node_modules') for part in relative.parts)
+                    or p.name.startswith('test_')):continue
+            if p.suffix not in ('.py','.sh') and not os.access(p,os.X_OK):continue
+            try:text=p.read_text()
+            except UnicodeError:continue
+            for path in references(text,roots):
+                target=release_for(path,roots)
+                if target is None:target=release_for(Path(path).resolve(),roots)
+                if target and target.exists() and target not in keep:
+                    keep.add(target);pending.append(target);reasons.setdefault(str(target),[]).append('runtime code dependency of '+str(root))
     return keep,reasons
 
 
@@ -167,7 +207,7 @@ def plan(root,extra=(),roots=ROOTS):
         if p.parent!=root or not p.is_dir() or p.is_symlink():raise ValueError('Invalid explicit deployment keep')
         keep.add(p);reasons.setdefault(str(p),[]).append('explicit deployment keep')
     keep,reasons=closure(keep,reasons,roots)
-    known=re.compile(r'(?:[a-f0-9]{40}|qualified-[a-f0-9]+-[a-f0-9]+|(?:workbench|plan-manager)-[a-f0-9]+-[a-f0-9]+(?:-[a-f0-9]+)?|(?:publication-ledger|baseline)-[a-f0-9]{40}|(?:dropbox-dispatch|ingest-v3)-[a-f0-9]+-[a-f0-9]+|ndjson-[0-9]{8}-[a-f0-9]+|reusable-steps-[0-9]{8}-[0-9]{6})')
+    known=re.compile(r'(?:[a-f0-9]{40}|qualified-[a-f0-9]+(?:-[a-f0-9]+){1,2}|(?:workbench|plan-manager)-[a-f0-9]+-[a-f0-9]+(?:-[a-f0-9]+)?|(?:publication-ledger|baseline)-[a-f0-9]{40}|(?:dropbox-dispatch|ingest-v3)-[a-f0-9]+-[a-f0-9]+|ndjson-[0-9]{8}-[a-f0-9]+|reusable-steps-[0-9]{8}-[0-9]{6})')
     candidates=[p for p in root.iterdir() if p.is_dir() and not p.is_symlink() and known.fullmatch(p.name) and p not in keep]
     return candidates,reasons
 

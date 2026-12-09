@@ -108,7 +108,7 @@
       ],
       "transient_data": [],
       "retention": "active, verified predecessor and live dependency closure",
-      "deployment": "existing immutable release lifecycle",
+      "deployment": "Select a verified shared Agent release through /opt/agents/opencode-boundary; read-only capabilities and catalogue acceptance; no standalone package or environment",
       "recovery": "existing owning application interface; no synthetic job required"
     },
     {
@@ -282,8 +282,7 @@
       "Backups",
       "Repos",
       "incoming",
-      "Desktop",
-      "client-release"
+      "Desktop"
     ]
   },
   "executables": [

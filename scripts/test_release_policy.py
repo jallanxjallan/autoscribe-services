@@ -14,11 +14,21 @@ class ReleaseSafety(unittest.TestCase):
     (p/'manifest.json').write_text(json.dumps(value));return p
    old=release(root,'1'*40);active=release(root,'2'*40);pinned=release(dependency,'3'*40);unused=release(dependency,'4'*40)
    (active/'manifest.json').write_text(json.dumps({'files':{'engine':hashlib.sha256(b'engine').hexdigest()},'dependencies':[str(pinned)]}))
+   (active/'runtime.py').write_text('ROOT='+repr(str(pinned))+'\n')
    (root.parent/'current').symlink_to(active);(root/'research-corpus').mkdir()
    paths,reasons=policy.plan(dependency,roots=(root,dependency))
    self.assertIn(unused,paths);self.assertNotIn(pinned,paths)
    paths,reasons=policy.plan(root,roots=(root,dependency))
    self.assertNotIn(active,paths);self.assertNotIn(old,paths);self.assertNotIn(root/'research-corpus',paths)
+ def test_relative_release_identity_and_code_paths_are_dependencies(self):
+  with tempfile.TemporaryDirectory() as work:
+   root=Path(work)/'releases';root.mkdir();active=root/('a'*40);active.mkdir();pinned=root/('b'*40);pinned.mkdir()
+   (active/'manifest.json').write_text(json.dumps({'runtime_release':pinned.name}))
+   keep,reasons=policy.closure({active},{},roots=(root,))
+   self.assertIn(pinned,keep)
+   (active/'manifest.json').unlink();(active/'runtime.py').write_text('RUNTIME = '+repr(str(pinned))+'\n')
+   keep,reasons=policy.closure({active},{},roots=(root,))
+   self.assertIn(pinned,keep)
  def test_tampered_release_is_not_accepted_as_verified_rollback(self):
   with tempfile.TemporaryDirectory() as temporary:
    root=Path(temporary);(root/'engine').write_bytes(b'changed');(root/'manifest.json').write_text(json.dumps({'files':{'engine':'0'*64}}))
