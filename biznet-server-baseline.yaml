@@ -283,8 +283,7 @@
       "Repos",
       "incoming",
       "Desktop",
-      "client-release",
-      "agents"
+      "client-release"
     ]
   },
   "executables": [
@@ -321,8 +320,7 @@
   ],
   "application_configuration": [
     "/etc/autoscribe/services.toml",
-    "/etc/autoscribe/effect.key",
-    "/etc/autoscribe/typst.conf"
+    "/etc/autoscribe/effect.key"
   ],
   "durable_databases": [
     "/var/lib/autoscribe/control.sqlite",
@@ -371,6 +369,10 @@
     {
       "category": "backups",
       "detail": "Mixed historical Redis/Control backups are evaluated separately; no secure-eradication claim. No active recovery mechanism selects a historical execution snapshot."
+    },
+    {
+      "category": "historical_backups",
+      "detail": "Mixed Redis snapshots, old Control snapshots and potentially unique configuration/source backups remain secured for separate review. Separable historical job ledgers and execution artifacts are removed."
     }
   ]
 }

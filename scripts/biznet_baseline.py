@@ -37,7 +37,10 @@ def verify(baseline):
     for root in ROOTS:
         if not root.exists():continue
         try:
-            candidates,_=plan(root)
+            candidates,reasons=plan(root)
+            for p in root.iterdir():
+                if p.is_dir() and not p.is_symlink() and p not in candidates and str(p) not in reasons:
+                    finding('unrecognized_release',p,'Not identified by current release policy; review ownership')
             for p in candidates:finding('excess_release',p,'Outside live dependency and bounded rollback policy')
         except (OSError,ValueError) as e:finding('release_policy',root,type(e).__name__)
     incoming=Path('/home/jeremy/incoming')

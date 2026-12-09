@@ -38,7 +38,10 @@ def verified(root):
     """Verify recorded own-file fingerprints without running application jobs."""
     manifest=next((p for p in (root/'release-manifest.json',root/'manifest.json') if p.is_file()),None)
     if manifest is None:return False
-    value=json.loads(manifest.read_text());group=value.get('publish_files') or value.get('source') or value.get('files')
+    value=json.loads(manifest.read_text())
+    if isinstance(value.get('sha256'),str) and (root/'publication-ledger.py').is_file():
+        return hashlib.sha256((root/'publication-ledger.py').read_bytes()).hexdigest()==value['sha256']
+    group=value.get('publish_files') or value.get('source') or value.get('files')
     if not isinstance(group,dict) or not group:return False
     checked=0
     for name,expected in group.items():
@@ -57,6 +60,7 @@ def seeds(roots=ROOTS):
     keep=set();reasons={}
     def add(path,reason):
         p=release_for(path,roots)
+        if '/.venv/' in str(path):reason='interpreter provider'
         if p and p.exists():keep.add(p);reasons.setdefault(str(p),[]).append(reason)
     for root in roots:
         current=root.parent/'current'
@@ -85,6 +89,7 @@ def closure(keep,reasons,roots=ROOTS):
     pending=list(keep)
     while pending:
         root=pending.pop()
+        if set(reasons.get(str(root),[]))=={'interpreter provider'}:continue
         for name in ('manifest.json','release-manifest.json','runtime-bindings.json','capability-contracts.json'):
             p=root/name
             if not p.is_file():continue
@@ -103,13 +108,13 @@ def plan(root,extra=(),roots=ROOTS):
         if p.parent!=root or not p.is_dir() or p.is_symlink():raise ValueError('Invalid explicit deployment keep')
         keep.add(p);reasons.setdefault(str(p),[]).append('explicit deployment keep')
     keep,reasons=closure(keep,reasons,roots)
-    known=re.compile(r'(?:[a-f0-9]{40}|qualified-[a-f0-9]+-[a-f0-9]+|(?:workbench|plan-manager)-[a-f0-9]+-[a-f0-9]+(?:-[a-f0-9]+)?|(?:publication-ledger|baseline)-[a-f0-9]{40})')
+    known=re.compile(r'(?:[a-f0-9]{40}|qualified-[a-f0-9]+-[a-f0-9]+|(?:workbench|plan-manager)-[a-f0-9]+-[a-f0-9]+(?:-[a-f0-9]+)?|(?:publication-ledger|baseline)-[a-f0-9]{40}|(?:dropbox-dispatch|ingest-v3)-[a-f0-9]+-[a-f0-9]+|ndjson-[0-9]{8}-[a-f0-9]+|reusable-steps-[0-9]{8}-[0-9]{6})')
     candidates=[p for p in root.iterdir() if p.is_dir() and not p.is_symlink() and known.fullmatch(p.name) and p not in keep]
     return candidates,reasons
 
 
 def remove_release(path):
-    device=path.stat().st_dev;size=allocated=files=0
+    device=path.stat().st_dev;size=allocated=files=hardlinked=0
     for base,dirs,names in os.walk(path,followlinks=False):
         for name in dirs+names:
             p=Path(base,name);st=p.lstat()
@@ -117,11 +122,11 @@ def remove_release(path):
             if p.is_symlink() and not p.resolve().is_relative_to(path):
                 # Unlinking a release-local convenience link is safe; never follow it.
                 continue
-            if p.is_file() and not p.is_symlink():size+=st.st_size;allocated+=st.st_blocks*512;files+=1
+            if p.is_file() and not p.is_symlink():size+=st.st_size;allocated+=st.st_blocks*512;files+=1;hardlinked+=int(st.st_nlink>1)
     def writable(function,name,exc):
         p=Path(name);p.parent.chmod(p.parent.stat().st_mode|0o200);p.chmod(p.stat().st_mode|0o200);function(name)
     shutil.rmtree(path,onerror=writable)
-    return dict(event='release_removed',path=str(path),files=files,bytes=size,allocated=allocated,owner='application deployment',reason='Outside active, verified predecessor and live dependency closure')
+    return dict(event='release_removed',path=str(path),files=files,bytes=size,allocated=allocated,hardlinked_files=hardlinked,owner='application deployment',reason='Outside active, verified predecessor and live dependency closure')
 
 
 def main():
