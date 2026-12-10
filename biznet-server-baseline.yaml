@@ -143,12 +143,14 @@
       ],
       "services": [],
       "persistent_data": [
-        "Redis post:v1:jeremyallan.com:public-urls"
+        "Redis post:v1:jeremyallan.com:public-urls",
+        "Redis post:v1:jeremyallan.com:verified",
+        "/home/jeremy/.local/state/post/verified.json"
       ],
       "transient_data": [
-        "/home/jeremy/.local/state/post"
+        "/home/jeremy/.local/state/post temporary render and inventory-check workspaces only"
       ],
-      "retention": "Temporary render workspace removed by context manager; completed/failed receipts expire after 30 days; rollback-uncertain paused jobs preserved",
+      "retention": "Temporary render workspace removed by context manager; completed/failed job receipts expire after 30 days; latest verified site inventory and rollback-uncertain paused jobs preserved",
       "deployment": "existing immutable release lifecycle",
       "recovery": "existing owning application interface; no synthetic job required"
     },
