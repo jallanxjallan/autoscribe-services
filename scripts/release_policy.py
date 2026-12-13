@@ -115,6 +115,16 @@ def transient_unit_references():
 
 
 def durable_references():
+    if os.geteuid()==0:
+        # Root performs filesystem retention, while durable reads reuse the
+        # established application owner's credential without copying secrets.
+        code="import sys,json;sys.path.insert(0,sys.argv[1]);import release_policy;print(json.dumps(list(release_policy.durable_references())))"
+        result=subprocess.run(['/usr/sbin/runuser','-u','jeremy','--','/opt/autoscribe/.venv/bin/python','-B','-c',code,str(Path(__file__).resolve().parent)],capture_output=True,text=True,check=True,timeout=180)
+        values=json.loads(result.stdout)
+        if not isinstance(values,list) or any(not isinstance(x,str) for x in values):raise ValueError('Invalid durable retention references; defer pruning')
+        yield from values
+        return
+
     # Permanent accepted jobs retain engines even after local workspace loss.
     # Storage failure stops pruning; never infer no pins from an outage.
     from durable_files import Store

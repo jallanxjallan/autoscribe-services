@@ -35,16 +35,18 @@
       "owner": "Supporting Services",
       "source_repository": "https://github.com/jallanxjallan/autoscribe-services",
       "required_paths": [
-        "/var/lib/autoscribe/publication-ledger.sqlite",
         "/home/jeremy/.local/bin/publication-ledger"
       ],
       "services": [],
       "persistent_data": [
         "/etc/autoscribe/services.toml",
         "/etc/autoscribe/effect.key",
-        "/var/lib/autoscribe/effects.sqlite"
+        "/var/lib/autoscribe/effects.sqlite",
+        "storage:operations/publication-ledger/ledger.sqlite"
       ],
-      "transient_data": [],
+      "transient_data": [
+        "Isolated temporary publication-ledger SQLite projections; old /var/lib/autoscribe/publication-ledger.sqlite is retained migration evidence"
+      ],
       "retention": "active, verified predecessor and live dependency closure",
       "deployment": "existing immutable release lifecycle",
       "recovery": "existing owning application interface; no synthetic job required"
@@ -113,23 +115,27 @@
     },
     {
       "name": "Publish",
-      "purpose": "Resolved package validation, rendering and verified delivery",
+      "purpose": "Server-owned production resolution, durable acceptance, rendering and verified delivery",
       "classification": "ACTIVE",
       "owner": "Publish",
       "source_repository": "https://github.com/jallanxjallan/publish",
       "required_paths": [
         "/opt/autoscribe/publish/current",
         "/opt/autoscribe/publish/fonts",
-        "/home/jeremy/.local/bin/publish-submit"
+        "/home/jeremy/.local/bin/publish-submit",
+        "/opt/autoscribe/publish/configuration/current"
       ],
       "services": [],
-      "persistent_data": [],
-      "transient_data": [
-        "/home/jeremy/incoming/publish-*"
+      "persistent_data": [
+        "storage:publishing/publish"
       ],
-      "retention": "Payloads removed at verified delivery or bounded terminal failure; cleaned managed receipts expire after 30 days through existing recovery timer",
+      "transient_data": [
+        "/home/jeremy/incoming/publish-*",
+        "Redis publication indexes"
+      ],
+      "retention": "Permanent accepted inputs, artifacts and receipts in Dropbox; verified delivered workspaces are disposable; undelivered accepted work remains recoverable",
       "deployment": "existing immutable release lifecycle",
-      "recovery": "existing owning application interface; no synthetic job required"
+      "recovery": "Fence the old writer; restore accepted projections from Data with original engine/configuration pins; existing recovery timer"
     },
     {
       "name": "Post",
@@ -143,16 +149,15 @@
       ],
       "services": [],
       "persistent_data": [
-        "Redis post:v1:jeremyallan.com:public-urls",
-        "Redis post:v1:jeremyallan.com:verified",
-        "/home/jeremy/.local/state/post/verified.json"
+        "storage:websites/jeremyallan.com"
       ],
       "transient_data": [
-        "/home/jeremy/.local/state/post temporary render and inventory-check workspaces only"
+        "/home/jeremy/.cache/post",
+        "Redis post:v1:jeremyallan.com projections"
       ],
-      "retention": "Temporary render workspace removed by context manager; completed/failed job receipts expire after 30 days; latest verified site inventory and rollback-uncertain paused jobs preserved",
+      "retention": "Durable source history, receipts and deployment evidence do not expire with local caches; old ~/.local/state/post records retained as migration evidence",
       "deployment": "existing immutable release lifecycle",
-      "recovery": "existing owning application interface; no synthetic job required"
+      "recovery": "Fence the old writer; reconstruct cache/queue from durable sources and receipts using the original runner.lock and pinned engines"
     },
     {
       "name": "Extensions",
@@ -328,14 +333,13 @@
     "/var/lib/autoscribe/context.sqlite",
     "/var/lib/autoscribe/ledger.sqlite",
     "/var/lib/autoscribe/effects.sqlite",
-    "/var/lib/autoscribe/publication-ledger.sqlite",
     "/opt/autoscribe/model-management/data/training.sqlite"
   ],
   "publication_configuration": {
-    "authoritative_location": "Client ~/Publishing",
+    "authoritative_location": "GitHub publish/publishing-config; immutable Biznet /opt/autoscribe/publish/configuration/current projection",
     "repository": "https://github.com/jallanxjallan/publish",
     "branch": "publishing-config",
-    "server_resolution": false,
+    "server_resolution": true,
     "software_branch": "main"
   },
   "backup_indexing": {
@@ -361,7 +365,7 @@
     },
     {
       "category": "source_dependency",
-      "detail": "Old generic Templates files required by processing release integrity remain consumer-pinned. Active Publish uses only resolved client package values."
+      "detail": "Old generic Templates files required by existing nonpublishing release integrity remain consumer-pinned. Active Publish uses resources resolved from its pinned server-owned publishing-config release."
     },
     {
       "category": "contract",
@@ -375,5 +379,15 @@
       "category": "historical_backups",
       "detail": "Mixed Redis snapshots, old Control snapshots and potentially unique configuration/source backups remain secured for separate review. Separable historical job ledgers and execution artifacts are removed."
     }
-  ]
+  ],
+  "durable_storage": {
+    "adapter": "biznet-common durable_files; supported Dropbox API, exact read-back, strict revision writes",
+    "single_writer": "jeremy on the fenced active Biznet host",
+    "namespaces": {
+      "websites": "/Data/Websites/jeremyallan.com",
+      "publishing": "/Data/Publishing/publish",
+      "operations": "/Data/Operations/publication-ledger"
+    },
+    "local_legacy_rollback": "prohibited after durable authority transfer"
+  }
 }

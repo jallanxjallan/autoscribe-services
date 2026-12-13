@@ -34,8 +34,9 @@ def main():
         with script.open('xb') as handle:handle.write(source);handle.flush();os.fsync(handle.fileno())
         script.chmod(0o755)
     extra={}
-    for name in ('durable_files.py','shared-runtime.json','release_policy.py'):
-        raw=(args.source.parent/name).read_bytes();destination=target/name
+    for name in ('durable_files.py','shared-runtime.json','release_policy.py','biznet_baseline.py','biznet-server-baseline.yaml'):
+        origin=args.source.parent.parent/name if name=='biznet-server-baseline.yaml' else args.source.parent/name
+        raw=origin.read_bytes();destination=target/name
         if destination.exists() and destination.read_bytes()!=raw:raise ValueError('Immutable ledger dependency differs')
         if not destination.exists():destination.write_bytes(raw);destination.chmod(0o444)
         extra[name]=hashlib.sha256(raw).hexdigest()
@@ -65,6 +66,14 @@ def main():
     Path(name).chmod(0o755)
     if os.geteuid()==0:os.chown(name,account.pw_uid,account.pw_gid)
     os.replace(name,prune)
+    baseline=ENTRY.with_name('biznet-baseline')
+    if not baseline.is_file() or baseline.is_symlink():raise ValueError('Existing baseline entrypoint required')
+    body='#!/bin/sh\nexec '+str(PYTHON)+' -B '+str(target/'biznet_baseline.py')+' "$@"\n'
+    fd,name=tempfile.mkstemp(prefix='.baseline-',dir=baseline.parent)
+    with os.fdopen(fd,'w') as stream:stream.write(body);stream.flush();os.fsync(stream.fileno())
+    Path(name).chmod(0o755)
+    if os.geteuid()==0:os.chown(name,account.pw_uid,account.pw_gid)
+    os.replace(name,baseline)
     print(json.dumps(dict(installed=str(ENTRY),release=str(target),database=str(DATABASE),source_commit=args.commit)))
 
 
