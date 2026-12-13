@@ -45,7 +45,7 @@ def verified(root):
     manifest=next((p for p in (root/'release-manifest.json',root/'manifest.json') if p.is_file()),None)
     if manifest is None:return False
     value=json.loads(manifest.read_text())
-    if isinstance(value.get('sha256'),str) and (root/'publication-ledger.py').is_file():
+    if not value.get('files') and isinstance(value.get('sha256'),str) and (root/'publication-ledger.py').is_file():
         return hashlib.sha256((root/'publication-ledger.py').read_bytes()).hexdigest()==value['sha256']
     group=value.get('publish_files') or value.get('source') or value.get('files')
     if not isinstance(group,dict) or not group:return False
@@ -113,6 +113,21 @@ def transient_unit_references():
             yield from references(fields.get('ExecStart',''))
 
 
+
+def durable_references():
+    # Permanent accepted jobs retain engines even after local workspace loss.
+    # Storage failure stops pruning; never infer no pins from an outage.
+    from durable_files import Store
+    for namespace,owner in (('websites','jeremyallan.com'),('publishing','publish')):
+        store=Store(namespace,owner)
+        for name in store.names():
+            if (namespace=='websites' and re.fullmatch(r'package-[0-9a-f]{32}.json',name)) or (namespace=='publishing' and re.fullmatch(r'jobs/publish-[0-9a-f]{32}/input.json',name)):
+                item=store.get(name)
+                if item is None:raise ValueError('Durable release binding disappeared; defer pruning')
+                record=json.loads(item[0])
+                yield from references(record)
+                if namespace=='publishing':yield '/opt/autoscribe/publish/releases/'+record['engine_release']
+
 def seeds(roots=ROOTS):
     keep=set();reasons={}
     def add(path,reason):
@@ -120,6 +135,8 @@ def seeds(roots=ROOTS):
         if p is None:p=release_for(Path(path).resolve(),roots)
         if '/.venv/' in str(path):reason='interpreter provider'
         if p and p.exists():keep.add(p);reasons.setdefault(str(p),[]).append(reason)
+    if roots==ROOTS:
+        for path in durable_references():add(path,'durable accepted release binding')
     for path in job_references():add(path,'active or recoverable job binding')
     for path in transient_unit_references():add(path,'active or queued transient unit')
     for process in Path('/proc').glob('[0-9]*'):

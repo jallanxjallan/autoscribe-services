@@ -13,6 +13,7 @@ import time
 import uuid
 
 DATABASE = Path('/var/lib/autoscribe/publication-ledger.sqlite')
+LOCK = Path('/home/jeremy/.local/state/post/publication-ledger.lock')
 SCHEMA = 'publication.ledger.v1'
 DDL = '''CREATE TABLE IF NOT EXISTS deliveries (
  application TEXT NOT NULL, source TEXT NOT NULL, destination TEXT NOT NULL,
@@ -26,7 +27,7 @@ def canonical(value):
 
 
 def server_inputs(application):
-    names = ['post'] if application == 'post' else ['publish', 'templates']
+    names = ['post'] if application == 'post' else ['publish', 'publish/configuration']
     return {'server:'+name: (Path('/opt/autoscribe')/name/'current').lstat().st_mtime_ns for name in names}
 
 
@@ -50,17 +51,15 @@ def job_state(value):
     if value['kind'] == 'manual': return 'manual'
     if value['kind'] == 'preparing': return 'absent'
     if value['kind'] == 'post':
-        result = subprocess.run(['/usr/bin/redis-cli','-e','--raw','GET',
-            'post:v1:jeremyallan.com:job:'+value['job_id']],capture_output=True,text=True,check=True,timeout=8)
-        if not result.stdout.strip(): return 'absent'
-        receipt = json.loads(result.stdout)
+        result=subprocess.run(['/opt/autoscribe/post/current/post-submit','status',value['job_id']],capture_output=True,text=True,check=True,timeout=60)
+        receipt=json.loads(result.stdout)
+        if not receipt.get('accepted'):return 'absent'
         if any(receipt.get(key) != value[key] for key in ('job_id','source_sha256')): raise ValueError('Post receipt identity mismatch')
         if receipt.get('accepted') is True and receipt.get('state') == 'completed' and receipt.get('public_verified_at'): return 'completed'
     else:
-        path = Path('/home/jeremy/incoming')/value['job_id']/'.publish-status.json'
-        if not path.exists(): return 'absent'
-        if path.is_symlink() or path.parent.is_symlink() or path.stat().st_size > 2*1024*1024: raise ValueError('Unsafe publishing receipt')
-        receipt = json.loads(path.read_text())
+        result=subprocess.run(['/home/jeremy/.local/bin/publish-submit','status','/home/jeremy/incoming/'+value['job_id'],value['package_sha256']],capture_output=True,text=True,check=True,timeout=60)
+        receipt=json.loads(result.stdout)
+        if not receipt.get('accepted'):return 'absent'
         if any(receipt.get(key) != value[key] for key in ('job_id','package_sha256')): raise ValueError('Publishing receipt identity mismatch')
         if receipt.get('accepted') is True and receipt.get('state') == 'completed' and receipt.get('delivery') == 'delivered': return 'completed'
     if receipt.get('state') in {'failed','rejected','rolled_back'}: return 'failed'
@@ -154,12 +153,38 @@ class Ledger:
             return dict(schema=SCHEMA,entries=results)
 
 
+def durable_request(request=None,*,check=False):
+    """Existing SQLite contract, serialized as one conditional API object.
+
+    The database on disk is an isolated reconstructible transaction projection.
+    The old live database remains untouched migration evidence.
+    """
+    import fcntl,tempfile
+    from durable_files import Store
+    store=Store('operations','publication-ledger')
+    with LOCK.open('a') as stream:
+        fcntl.flock(stream,fcntl.LOCK_EX)
+        original=store.get('ledger.sqlite')
+        if original is None:raise ValueError('Durable publication ledger is not provisioned; no claim accepted')
+        with tempfile.TemporaryDirectory(prefix='publication-ledger-') as work:
+            database=Path(work)/'ledger.sqlite';database.write_bytes(original[0]);database.chmod(0o600)
+            with closing(sqlite3.connect(database)) as db:
+                if db.execute('PRAGMA quick_check').fetchone()[0]!='ok':raise ValueError('Durable ledger integrity failed')
+                if check:return dict(schema=SCHEMA,integrity='ok',states=db.execute('SELECT application,state,count(*) FROM deliveries GROUP BY application,state').fetchall(),authority='storage:operations/publication-ledger/ledger.sqlite')
+            result=Ledger(database).request(request)
+            with closing(sqlite3.connect(database)) as db:raw=db.serialize()
+            store.put('ledger.sqlite',raw,expected_revision=original[1]['rev'])
+            return result
+
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--database',type=Path,default=DATABASE)
     parser.add_argument('--init',action='store_true')
     parser.add_argument('--check',action='store_true')
     args=parser.parse_args(); ledger=Ledger(args.database)
+    if args.database==DATABASE and (args.init or args.check):
+        print(canonical(durable_request(check=True)));return
     if args.init: ledger.initialize(); print(canonical(dict(schema=SCHEMA,initialized=True)));return
     if args.check:
         with closing(sqlite3.connect(args.database.as_uri()+'?mode=ro',uri=True)) as db:
@@ -167,7 +192,7 @@ def main():
         return
     raw=sys.stdin.buffer.read(4*1024*1024+1)
     if len(raw)>4*1024*1024: raise ValueError('Ledger request exceeds bound')
-    print(canonical(ledger.request(json.loads(raw))))
+    print(canonical(durable_request(json.loads(raw)) if args.database==DATABASE else ledger.request(json.loads(raw))))
 
 
 if __name__=='__main__':

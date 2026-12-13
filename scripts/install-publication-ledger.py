@@ -33,7 +33,13 @@ def main():
     else:
         with script.open('xb') as handle:handle.write(source);handle.flush();os.fsync(handle.fileno())
         script.chmod(0o755)
-    manifest=dict(repository='https://github.com/jallanxjallan/autoscribe-services',commit=args.commit,sha256=digest)
+    extra={}
+    for name in ('durable_files.py','shared-runtime.json','release_policy.py'):
+        raw=(args.source.parent/name).read_bytes();destination=target/name
+        if destination.exists() and destination.read_bytes()!=raw:raise ValueError('Immutable ledger dependency differs')
+        if not destination.exists():destination.write_bytes(raw);destination.chmod(0o444)
+        extra[name]=hashlib.sha256(raw).hexdigest()
+    manifest=dict(repository='https://github.com/jallanxjallan/autoscribe-services',commit=args.commit,sha256=digest,files={'publication-ledger.py':digest,**extra})
     metadata=target/'manifest.json'
     if metadata.exists():
         if json.loads(metadata.read_text())!=manifest:raise ValueError('Immutable provenance differs')
@@ -51,6 +57,14 @@ def main():
         if os.geteuid()==0:os.chown(name,account.pw_uid,account.pw_gid)
         os.replace(name,ENTRY)
     finally:Path(name).unlink(missing_ok=True)
+    prune=ENTRY.with_name('biznet-release-prune')
+    if not prune.is_file() or prune.is_symlink():raise ValueError('Existing release pruning entrypoint required')
+    body='#!/bin/sh\nexec '+str(PYTHON)+' -B '+str(target/'release_policy.py')+' "$@"\n'
+    fd,name=tempfile.mkstemp(prefix='.release-prune-',dir=prune.parent)
+    with os.fdopen(fd,'w') as stream:stream.write(body);stream.flush();os.fsync(stream.fileno())
+    Path(name).chmod(0o755)
+    if os.geteuid()==0:os.chown(name,account.pw_uid,account.pw_gid)
+    os.replace(name,prune)
     print(json.dumps(dict(installed=str(ENTRY),release=str(target),database=str(DATABASE),source_commit=args.commit)))
 
 
