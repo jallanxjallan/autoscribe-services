@@ -18,6 +18,7 @@ DATABASE=Path('/var/lib/autoscribe/publication-ledger.sqlite')
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--retention-only',action='store_true',help='Install retention helper only; preserve ledger and baseline entrypoints')
     parser.add_argument('source',type=Path)
     parser.add_argument('commit')
     args=parser.parse_args()
@@ -46,6 +47,19 @@ def main():
         if json.loads(metadata.read_text())!=manifest:raise ValueError('Immutable provenance differs')
     else:metadata.write_text(json.dumps(manifest,sort_keys=True)+'\n');metadata.chmod(0o644)
     account=pwd.getpwnam('jeremy')
+    if args.retention_only:
+        prune=ENTRY.with_name('biznet-release-prune')
+        if not prune.is_file() or prune.is_symlink():raise ValueError('Existing release pruning entrypoint required')
+        body='#!/bin/sh\nexec '+str(PYTHON)+' -B '+str(target/'release_policy.py')+' "$@"\n'
+        fd,name=tempfile.mkstemp(prefix='.release-prune-',dir=prune.parent)
+        try:
+            with os.fdopen(fd,'w') as stream:stream.write(body);stream.flush();os.fsync(stream.fileno())
+            Path(name).chmod(0o755)
+            if os.geteuid()==0:os.chown(name,account.pw_uid,account.pw_gid)
+            os.replace(name,prune)
+        finally:Path(name).unlink(missing_ok=True)
+        print(json.dumps(dict(installed=str(prune),release=str(target),source_commit=args.commit,ledger_unchanged=True,pruning_performed=False)))
+        return
     prefix=['/usr/bin/sudo','-n','-u','jeremy'] if os.geteuid()==0 else []
     subprocess.run(prefix+[str(PYTHON),'-B',str(script),'--init'],check=True)
     subprocess.run(prefix+[str(PYTHON),'-B',str(script),'--check'],check=True)

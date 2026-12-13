@@ -51,3 +51,13 @@ class JobPins(unittest.TestCase):
     c.execute('create table ssh_jobs(dispatch_id text,state text)');c.execute("insert into ssh_jobs values('accepted','running')")
    with self.assertRaisesRegex(ValueError,'defer pruning'):list(policy.job_references(root,db))
 if __name__=='__main__':unittest.main()
+
+class DurableFailures(unittest.TestCase):
+ def test_failed_owner_read_defers_pruning(self):
+  from types import SimpleNamespace
+  with patch.object(policy.os,'geteuid',return_value=0),patch.object(policy.subprocess,'run',return_value=SimpleNamespace(returncode=1,stdout='',stderr='private diagnostic')):
+   with self.assertRaisesRegex(ValueError,'defer pruning'):list(policy.durable_references())
+ def test_timeout_defers_without_removal(self):
+  import subprocess
+  with patch.object(policy,'plan',side_effect=subprocess.TimeoutExpired('durable read',180)),patch.object(policy,'remove_release') as remove,patch('sys.argv',['release_policy.py','--root','/opt/agents/releases','--apply']),patch('builtins.print') as output:
+   policy.main();remove.assert_not_called();self.assertIn('release_pruning_deferred',output.call_args.args[0])

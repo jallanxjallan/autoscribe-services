@@ -119,7 +119,8 @@ def durable_references():
         # Root performs filesystem retention, while durable reads reuse the
         # established application owner's credential without copying secrets.
         code="import sys,json;sys.path.insert(0,sys.argv[1]);import release_policy;print(json.dumps(list(release_policy.durable_references())))"
-        result=subprocess.run(['/usr/sbin/runuser','-u','jeremy','--','/opt/autoscribe/.venv/bin/python','-B','-c',code,str(Path(__file__).resolve().parent)],capture_output=True,text=True,check=True,timeout=180)
+        result=subprocess.run(['/usr/sbin/runuser','-u','jeremy','--','/opt/autoscribe/.venv/bin/python','-B','-c',code,str(Path(__file__).resolve().parent)],capture_output=True,text=True,timeout=180)
+        if result.returncode:raise ValueError('Durable reference subprocess failed (exit '+str(result.returncode)+'); defer pruning and inspect the application-owner durable read')
         values=json.loads(result.stdout)
         if not isinstance(values,list) or any(not isinstance(x,str) for x in values):raise ValueError('Invalid durable retention references; defer pruning')
         yield from values
@@ -258,14 +259,14 @@ def remove_release(path):
 def main():
     parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--root',type=Path,required=True);parser.add_argument('--keep',type=Path,action='append',default=[]);parser.add_argument('--apply',action='store_true');args=parser.parse_args()
     try:paths,reasons=plan(args.root,args.keep)
-    except (OSError,ValueError) as error:
+    except (OSError,ValueError,subprocess.SubprocessError) as error:
         print(json.dumps(dict(event='release_pruning_deferred',root=str(args.root),reason=str(error))),flush=True);return
     for path in paths:
         # Recompute immediately before each deletion. Callers hold their existing
         # deployment guard; live dependency changes cause conservative retention.
         if args.apply:
             try:current,_=plan(args.root,args.keep)
-            except (OSError,ValueError) as error:
+            except (OSError,ValueError,subprocess.SubprocessError) as error:
                 print(json.dumps(dict(event='release_pruning_deferred',root=str(args.root),reason=str(error))),flush=True);return
             if path not in current:continue
             print(json.dumps(remove_release(path)),flush=True)
