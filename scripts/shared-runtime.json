@@ -1,7 +1,7 @@
 {
-  "commit": "e253dbac872c8bd2ee9a8fbe2ab2d763d61ff783",
+  "commit": "36c70aa39b10ed49ba151904f49af8e600d127d5",
   "files": {
-    "durable_files.py": "ec6ecce4ebe327f1f25bee94dcef8c7d4b04f791c65c3ed12e44ec935f8d884c"
+    "durable_files.py": "c2c073b419e8ef10621a8056a9ec97a1cee8cb88011b7a12caabbbf54f2b1ca5"
   },
   "repository": "jallanxjallan/biznet-common",
   "schema": "biznet.shared-runtime.v1"

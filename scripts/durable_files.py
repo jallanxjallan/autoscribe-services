@@ -11,6 +11,7 @@ import json
 import os
 import re
 import stat
+import time
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
@@ -56,7 +57,7 @@ def _credential():
     return token
 
 
-def _request(route, arguments, raw=None, *, download=False, missing_ok=False):
+def _request(route, arguments, raw=None, *, download=False, missing_ok=False, _attempt=0):
     content = raw is not None or download
     headers = {'Authorization': 'Bearer ' + _credential()}
     if content:
@@ -79,6 +80,11 @@ def _request(route, arguments, raw=None, *, download=False, missing_ok=False):
                 return payload, metadata
             return json.loads(payload) if payload else None
     except HTTPError as error:
+        if error.code==429 and _attempt<5:
+            try:delay=max(1,min(30,int(error.headers.get('Retry-After','2'))))
+            except ValueError:delay=2
+            error.close();time.sleep(delay)
+            return _request(route,arguments,raw,download=download,missing_ok=missing_ok,_attempt=_attempt+1)
         try:
             kind = json.loads(error.read(65536)).get('error_summary', '').split('/')[0:2]
         except (ValueError, AttributeError):
@@ -97,6 +103,7 @@ class Store:
         if namespace not in NAMESPACES or not isinstance(owner, str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,119}', owner) or owner in ('.', '..'):
             raise ValueError('Unknown durable namespace or owner')
         self.root = NAMESPACES[namespace] + '/' + owner
+        self._folders=set()
 
     def path(self, name):
         if (not isinstance(name, str) or not name or name.startswith('/') or '\\' in name or ':' in name
@@ -116,7 +123,7 @@ class Store:
     def _parents(self, path):
         parent = PurePosixPath(path).parent
         for folder in list(reversed(parent.parents)) + [parent]:
-            if str(folder) == '/':
+            if str(folder) == '/' or str(folder) in self._folders:
                 continue
             try:
                 _request('files/create_folder_v2', {'path': str(folder), 'autorename': False})
@@ -124,6 +131,7 @@ class Store:
                 existing = _request('files/get_metadata', {'path': str(folder)})
                 if existing.get('.tag') != 'folder':
                     raise Conflict('Durable namespace collides with a file') from None
+            self._folders.add(str(folder))
 
     def put(self, name, raw, *, expected_revision=None, immutable=False):
         if not isinstance(raw, bytes) or len(raw) > LIMIT:
