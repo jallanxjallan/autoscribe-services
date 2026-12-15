@@ -38,6 +38,8 @@ sources and generated artifacts. Existing non-symlink selections and conflicting
 releases are preserved for explicit reconciliation. A partially completed fresh
 bootstrap may need targeted reconciliation rather than a blind rerun.
 
+No server runtime contains a Git repository. Control is materialized at exact revisions under `/opt/autoscribe/control/releases`, with a checksummed source manifest. Plan Manager uses temporary GitHub checkouts for explicit reconciliation and approved edits, removes them afterward, and compiles the deployed catalogue from those exact commits. No persistent mirror or Git receive hook is installed.
+
 No recovery timer is installed. Workbench is a user request-serving service:
 
 ```text
@@ -67,7 +69,15 @@ Dropbox metadata access, configuration/font resolution, and absence of recovery
 timers. Use isolated fixtures for failure/rerun checks. Do not run paid models,
 real book rendering or public deployment as installation tests.
 
-The first release does not implement the unfinished generic one-approval Website
-lifecycle transaction or a new accepted-job rerun protocol. Existing pre-acceptance
-AutoScribe retry remains distinct from rerunning a failed accepted job. Those
-limitations must remain explicit in the implementation report.
+The generic Website lifecycle transaction combines card removal and withdrawal,
+or restoration, under one exact approval and one public deployment. It retains
+source and reference history; unrelated prose and raw frontmatter are preserved.
+Unknown reference forms, stale state, descendant-page conflicts and changed
+restoration dependencies fail closed. The current transaction handles one page
+and its dependent presentation; route moves and general metadata editing are not
+exposed. Existing body/create/configuration capabilities remain available.
+
+Accepted-job rerun development was explicitly deferred by the operator. The
+installed dispatch --retry remains a pre-acceptance rejection retry. Do not
+advertise it as rerunning an accepted failed job. Deferred source is preserved
+separately in /home/jeremy/Codex; it is not installed.

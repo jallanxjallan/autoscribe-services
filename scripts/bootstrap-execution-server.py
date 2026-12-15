@@ -175,8 +175,6 @@ def bootstrap(args):
     builder.relocate_registry(engine, engine)
     (engine/'bin').mkdir()
     for name in NATIVE: shutil.copy2(native_target/'release'/name, engine/'bin'/name)
-    control_repo = ROOT/'control.git'
-    if not control_repo.exists(): run(PYTHON, GIT, 'clone', '--bare', args.sources/'autoscribe-control', control_repo)
     policy = ROOT/'services.toml'
     if not policy.exists():
         policy.write_text('[paths]\nrepo_roots=['+json.dumps(str(ROOT))+']\n'+
@@ -185,8 +183,21 @@ def bootstrap(args):
             'control_db='+json.dumps(str(STATE/'control.sqlite'))+'\n'+
             'ledger_db='+json.dumps(str(STATE/'ledger.sqlite'))+'\n'+
             '[git]\ndefault_branch="main"\nuser_name="AutoScribe"\nuser_email="autoscribe@localhost"\n')
-    run(engine/'bin/srv-control-ingest', '--policy', policy, '--repo', control_repo,
-        '--commit', refs['autoscribe-control'], '--db', STATE/'control.sqlite')
+    # Only the compiler's checkout is a Git repository, and it is disposable.
+    import tomllib
+    settings=tomllib.loads(policy.read_text())
+    with tempfile.TemporaryDirectory(prefix='control-bootstrap-') as work:
+        checkout=Path(work)/'source'
+        run(PYTHON,GIT,'clone','--quiet',args.sources/'autoscribe-control',checkout)
+        temporary_policy=Path(work)/'services.toml'
+        body='[paths]\nrepo_roots=['+json.dumps(str(checkout))+']\n'
+        body+='effect_key_file='+json.dumps(settings['paths']['effect_key_file'])+'\n'
+        body+='control_db='+json.dumps(str(STATE/'control.sqlite'))+'\n'
+        temporary_policy.write_text(body)
+        run(engine/'bin/srv-control-ingest','--policy',temporary_policy,'--repo',checkout/'.git',
+            '--commit',refs['autoscribe-control'],'--db',STATE/'control.sqlite')
+        source_module=load('source_materializer',common/'python/biznet_common/source_release.py')
+        source_module.materialize(checkout,refs['autoscribe-control'],ROOT/'control/releases')
     selected = dict(AUTOSCRIBE_CONTROL_DB=str(STATE/'control.sqlite'),
         AUTOSCRIBE_RELEASE_ROOT=str(engine), AUTOSCRIBE_EXTENSION_REGISTRY=str(engine/'extensions/registry.json'),
         AUTOSCRIBE_REDIS_HOST='127.0.0.1', AUTOSCRIBE_REDIS_PORT='6379',
@@ -286,7 +297,7 @@ def bootstrap(args):
         raise ValueError('Preserving existing Workbench service; guarded managed activation required')
     unit.write_text('[Unit]\nDescription=Local execution Workbench\nAfter=network-online.target\n[Service]\n'+
         'WorkingDirectory='+str(agent)+'\nEnvironmentFile='+str(config_dir/'credentials.env')+'\n'+
-        'Environment=AUTOSCRIBE_CONTROL_REPO='+str(control_repo)+'\n'+
+        'Environment=AUTOSCRIBE_CONTROL_RELEASES='+str(ROOT/'control/releases')+'\n'+
         'Environment=AUTOSCRIBE_DEPLOYMENT='+str(deployment)+'\nEnvironment=PYTHONDONTWRITEBYTECODE=1\n'+
         'ExecStart='+str(PYTHON)+' -B '+str(agent/'workbench.py')+'\nUMask=0077\nNoNewPrivileges=yes\n'+
         'Restart=on-failure\nRestartSec=5\n[Install]\nWantedBy=default.target\n')
