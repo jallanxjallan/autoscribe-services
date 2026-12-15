@@ -121,7 +121,7 @@ def bootstrap(args):
             raise ValueError('Pending Post jobs block activation')
     names = ('autoscribe-server', 'autoscribe-control', 'autoscribe-services', 'biznet-common',
              'biznet-agent', 'extensions', 'templates', 'post', 'publish', 'autoscribe-pipeline',
-             'biznet-client-common','autoscribe-client','post-client','publish-client','biznet-client','model-management-client')
+             'biznet-client-common','autoscribe-client','post-client','publish-client','biznet-client','model-management-client','documentation-index')
     refs = {}
     for name in names:
         repo = args.sources/name
@@ -289,6 +289,14 @@ def bootstrap(args):
     point(Path.home()/'.local/bin/publication-ledger', ledger_entry)
     (Path.home()/'incoming').mkdir(exist_ok=True)
     (Path.home()/'.local/state/post').mkdir(parents=True, exist_ok=True)
+    documentation=export(args.sources/'documentation-index',refs['documentation-index'],ROOT/'documentation-index/releases'/refs['documentation-index'])
+    point(ROOT/'documentation-index/current',documentation)
+    for command,module in (('documentation-index','nuc_cli.py'),('documentation-index-retrieve','retrieve_corpus.py')):
+        entry=Path.home()/'.local/bin'/command
+        wrapper='#!'+str(PYTHON)+'\nimport sys,runpy\nsys.path.insert(0,'+repr(str(documentation))+')\nrunpy.run_path('+repr(str(documentation/module))+',run_name="__main__")\n'
+        with tempfile.NamedTemporaryFile('w',dir=entry.parent,delete=False) as stream:
+            staged=Path(stream.name);stream.write(wrapper);stream.flush();os.fsync(stream.fileno())
+        staged.chmod(0o755);staged.replace(entry)
     # Existing user services are the execution infrastructure; recovery timers stay retired.
     config_dir = Path.home()/'.config/autoscribe'; config_dir.mkdir(exist_ok=True)
     unit_dir = Path.home()/'.config/systemd/user'; unit_dir.mkdir(parents=True, exist_ok=True)
@@ -321,6 +329,10 @@ def bootstrap(args):
         write(servers,dict(schema='autoscribe.servers.v1',selected=args.server_id,legacy_job_server='biznet',
             servers={args.server_id:dict(label='Local',transport='local',workbench_url='http://127.0.0.1:8765'),
                      'biznet':dict(label='Biznet',transport='ssh',endpoint='biznet',availability='unavailable')},job_authorities={}))
+    registry=json.loads(servers.read_bytes())
+    if 'biznet' in registry['servers']:
+        registry['servers']['biznet'].setdefault('commands',{})['/opt/autoscribe/documentation-index/current/server_launcher.py']=['/home/jeremy/.local/bin/documentation-index']
+        write(servers,registry)
     for name in names:
         if git(args.sources/name, 'rev-parse', 'HEAD') != refs[name] or git(args.sources/name, 'status', '--porcelain'):
             raise ValueError('Source changed during installation: '+name)
