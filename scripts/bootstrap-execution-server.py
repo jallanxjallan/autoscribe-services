@@ -226,15 +226,21 @@ def bootstrap(args):
         else:
             post_target = args.build_root/'post'
             run(args.cargo, 'build', '--release', '--locked', '--manifest-path', target/'Cargo.toml', '--target-dir', post_target)
-            binary = ROOT/'post/bin/post'; binary.parent.mkdir(exist_ok=True)
+            binary = target/'bin/post'; binary.parent.mkdir(exist_ok=True)
             shutil.copy2(post_target/'release/post', binary)
-            # Node dependencies are installed outside the immutable Python/source tree.
-            shutil.copy2(target/'package.json', ROOT/'post/package.json')
-            shutil.copy2(target/'package-lock.json', ROOT/'post/package-lock.json')
-            run('/usr/bin/npm', 'ci', '--prefix', ROOT/'post')
+            # One immutable npm graph per exact lock file, shared only by equal pins.
+            npm_root = ROOT/'post/dependencies'/digest(target/'package-lock.json')
+            npm_root.mkdir(parents=True, exist_ok=True)
+            for name_ in ('package.json','package-lock.json'):
+                package_file=npm_root/name_
+                if package_file.exists() and package_file.read_bytes()!=(target/name_).read_bytes():
+                    raise ValueError('Existing pinned Node package differs')
+                if not package_file.exists(): shutil.copy2(target/name_,package_file)
+            if not (npm_root/'node_modules/wrangler/bin/wrangler.js').exists():
+                run('/usr/bin/npm', 'ci', '--prefix', npm_root)
             release = load('post_release', target/'release.py')
             deps = dict(post=binary, python=PYTHON, hugo=Path('/usr/local/bin/hugo'), node=Path('/usr/bin/node'),
-                npm=Path('/usr/bin/npm').resolve(), wrangler=ROOT/'post/node_modules/wrangler/bin/wrangler.js',
+                npm=Path('/usr/bin/npm').resolve(), wrangler=npm_root/'node_modules/wrangler/bin/wrangler.js',
                 presentation=target/'site')
             write(target/'release-manifest.json', release.create(target, refs[name], deps, recovery_releases=[]))
         point(ROOT/name/'current', target)
