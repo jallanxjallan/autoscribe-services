@@ -160,6 +160,9 @@ def durable_request(request=None,*,check=False):
     The old live database remains untouched migration evidence.
     """
     import fcntl,tempfile
+    if request is not None and request.get('operation') != 'check':
+        from biznet_common.deployment import require_writes
+        require_writes()
     from durable_files import Store
     store=Store('operations','publication-ledger')
     with LOCK.open('a') as stream:
@@ -172,6 +175,7 @@ def durable_request(request=None,*,check=False):
                 if db.execute('PRAGMA quick_check').fetchone()[0]!='ok':raise ValueError('Durable ledger integrity failed')
                 if check:return dict(schema=SCHEMA,integrity='ok',states=db.execute('SELECT application,state,count(*) FROM deliveries GROUP BY application,state').fetchall(),authority='storage:operations/publication-ledger/ledger.sqlite')
             result=Ledger(database).request(request)
+            if request.get('operation') == 'check': return result
             with closing(sqlite3.connect(database)) as db:raw=db.serialize()
             store.put('ledger.sqlite',raw,expected_revision=original[1]['rev'])
             return result
