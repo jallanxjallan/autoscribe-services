@@ -71,7 +71,7 @@ def point(path, target):
     path.symlink_to(target)
 
 
-def export(repo, revision, target):
+def export(repo, revision, target, *, generated_provenance=False):
     target.parent.mkdir(parents=True, exist_ok=True)
     raw = subprocess.check_output([str(PYTHON), str(GIT), '-C', str(repo), 'archive', revision])
     with tempfile.TemporaryDirectory(dir=target.parent, prefix='.bootstrap-') as work:
@@ -83,6 +83,13 @@ def export(repo, revision, target):
         if target.exists():
             expected = files(stage)
             actual = files(target)
+            if generated_provenance:
+                for name_ in list(expected):
+                    if name_.endswith('/provenance.json'):
+                        metadata=json.loads((target/name_).read_bytes())
+                        if metadata.get('source_commit') != revision or metadata.get('source_dirty') is not False:
+                            raise ValueError('Invalid generated client provenance')
+                        expected.pop(name_)
             if any(actual.get(name) != value for name, value in expected.items()):
                 raise ValueError('Existing immutable source differs: '+str(target))
         else:
@@ -203,7 +210,8 @@ def bootstrap(args):
         files={engine_name+'/'+name: value for name,value in files(engine).items()}, resource_files={}))
     point(ROOT/'app', engine/'app'); point(ROOT/'services/current', engine)
     point(Path.home()/'.local/bin/asc', engine/'bin/asc')
-    agent = export(args.sources/'biznet-agent', refs['biznet-agent'], AGENTS/'releases'/refs['biznet-agent'])
+    agent_name='workbench-'+refs['biznet-agent'][:12]+'-'+refs['biznet-common'][:12]+'-'+engine_name[-20:]
+    agent = export(args.sources/'biznet-agent', refs['biznet-agent'], AGENTS/'releases'/agent_name)
     shutil.copytree(common/'python/biznet_common', agent/'biznet_common')
     config = json.loads((agent/'plan-manager.json').read_bytes())
     if config['common_commit'] != refs['biznet-common']: raise ValueError('Agent Common pin differs')
@@ -216,6 +224,13 @@ def bootstrap(args):
     point(AGENTS/'current', agent)
     for name in ('post', 'publish'):
         target = export(args.sources/name, refs[name], ROOT/name/'releases'/refs[name])
+        if (target/'release-manifest.json').exists():
+            if name == 'publish':
+                load('existing_publish',target/'typst/destination-guide/composition_worker.py').verify_release(target)
+            else:
+                load('existing_post',target/'release.py').verify(target)
+            point(ROOT/name/'current',target)
+            continue
         if name == 'publish':
             worker = load('publication_worker', target/'typst/destination-guide/composition_worker.py')
             ext = ROOT/'extensions/releases'/worker.EXTENSIONS_RELEASE
@@ -266,7 +281,8 @@ def bootstrap(args):
     config_dir = Path.home()/'.config/autoscribe'; config_dir.mkdir(exist_ok=True)
     unit_dir = Path.home()/'.config/systemd/user'; unit_dir.mkdir(parents=True, exist_ok=True)
     unit = unit_dir/'biznet-workbench.service'
-    if unit.exists(): raise ValueError('Preserving existing Workbench service; explicit reconciliation required')
+    if unit.exists() and (not ACTIVATE or 'Description=Local execution Workbench' not in unit.read_text()):
+        raise ValueError('Preserving existing Workbench service; guarded managed activation required')
     unit.write_text('[Unit]\nDescription=Local execution Workbench\nAfter=network-online.target\n[Service]\n'+
         'WorkingDirectory='+str(agent)+'\nEnvironmentFile='+str(config_dir/'credentials.env')+'\n'+
         'Environment=AUTOSCRIBE_CONTROL_REPO='+str(control_repo)+'\n'+
@@ -275,7 +291,7 @@ def bootstrap(args):
         'Restart=on-failure\nRestartSec=5\n[Install]\nWantedBy=default.target\n')
     clients={}
     for name in ('biznet-client-common','autoscribe-client','post-client','publish-client','biznet-client','model-management-client'):
-        client=export(args.sources/name,refs[name],ROOT/'clients/releases'/(name+'-'+refs[name]))
+        client=export(args.sources/name,refs[name],ROOT/'clients/releases'/(name+'-'+refs[name]),generated_provenance=True)
         package=client/name.replace('-','_')
         provenance=package/'provenance.json'
         metadata=json.loads(provenance.read_bytes()) if provenance.exists() else {}
