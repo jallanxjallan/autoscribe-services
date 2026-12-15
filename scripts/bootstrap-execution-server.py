@@ -132,11 +132,14 @@ def bootstrap(args):
     deployment = ROOT/'deployment.json'
     if deployment.exists():
         value = json.loads(deployment.read_bytes())
+        if 'legacy_server_id' not in value:
+            value['legacy_server_id']='biznet'
+            write(deployment,value)
         if value.get('server_id') != args.server_id or value.get('production_writes') is not False:
             raise ValueError('Existing deployment authority requires explicit reconciliation')
     else:
         write(deployment, dict(schema='autoscribe.deployment.v1', server_id=args.server_id,
-              production_writes=False, services_policy=str(ROOT/'services.toml'),
+              production_writes=False, legacy_server_id='biznet', services_policy=str(ROOT/'services.toml'),
               reason='Credential rotation and competing-writer fencing not yet established'))
     # This is an alias to the existing interpreter environment, not a new venv.
     point(ROOT/'.venv', PYTHON.parent.parent)
@@ -198,10 +201,8 @@ def bootstrap(args):
     sys.path.insert(0, str(engine/'app'))
     from asc.ssh_jobs import initialize
     initialize(STATE/'ledger.sqlite')
-    from asc.submission_intake import SCHEMA
-    import sqlite3
-    with sqlite3.connect(STATE/'ledger.sqlite') as db:
-        db.execute(SCHEMA)
+    from asc.submission_intake import initialize as initialize_intake
+    initialize_intake(STATE/'ledger.sqlite')
     common_models = runpy.run_path(str(common/'python/biznet_common/llm.py'))['MODELS']
     write(engine/'manifest.json', dict(schema='autoscribe.qualified-release.v1', release_id=engine_name,
         revisions=revisions, installed_engine=str(engine), selected_environment=selected,
