@@ -26,6 +26,7 @@ STATE = Path('/var/lib/autoscribe')
 GIT = Path.home()/'.local/bin/git.py'
 PYTHON = Path('/home/jeremy/Python3.13Env/bin/python')
 sys.dont_write_bytecode = True
+ACTIVATE = False
 NATIVE = ('srv-output', 'srv-writeback', 'srv-control-ingest', 'srv-plan-select')
 
 
@@ -61,7 +62,12 @@ def point(path, target):
         if not path.is_symlink():
             raise ValueError('Preserving existing non-symlink selection: '+str(path))
         if path.resolve() == target.resolve(): return
-        raise ValueError('Existing selection requires explicit release activation: '+str(path))
+        if not ACTIVATE:
+            raise ValueError('Existing selection requires --activate after quiescence checks: '+str(path))
+        stage=path.with_name('.'+path.name+'.bootstrap-new')
+        if stage.exists() or stage.is_symlink(): raise ValueError('Existing activation stage requires inspection')
+        stage.symlink_to(target);stage.replace(path)
+        return
     path.symlink_to(target)
 
 
@@ -97,6 +103,15 @@ def bootstrap(args):
         if not root.is_dir() or not os.access(root, os.W_OK):
             raise ValueError('Operator-owned deployment directory required: '+str(root))
     run('/usr/bin/redis-cli', 'PING')
+    if ACTIVATE:
+        import sqlite3
+        ledger=STATE/'ledger.sqlite'
+        if ledger.exists():
+            with sqlite3.connect(ledger.as_uri()+'?mode=ro',uri=True) as db:
+                if db.execute("SELECT count(*) FROM ssh_jobs WHERE state NOT IN ('completed','failed','cleaned','applied')").fetchone()[0]:
+                    raise ValueError('Active AutoScribe jobs block activation')
+        if run('/usr/bin/redis-cli','LLEN','post:v1:jeremyallan.com:pending') != '0':
+            raise ValueError('Pending Post jobs block activation')
     names = ('autoscribe-server', 'autoscribe-control', 'autoscribe-services', 'biznet-common',
              'biznet-agent', 'extensions', 'templates', 'post', 'publish', 'autoscribe-pipeline',
              'biznet-client-common','autoscribe-client','post-client','publish-client','biznet-client','model-management-client')
@@ -118,9 +133,13 @@ def bootstrap(args):
               reason='Credential rotation and competing-writer fencing not yet established'))
     # This is an alias to the existing interpreter environment, not a new venv.
     point(ROOT/'.venv', PYTHON.parent.parent)
+    rclone=Path.home()/'.local/bin/rclone'
+    if not rclone.exists(): point(rclone,Path('/usr/bin/rclone'))
     os.environ['AUTOSCRIBE_DEPLOYMENT'] = str(deployment)
     services = export(args.sources/'autoscribe-services', refs['autoscribe-services'],
                       ROOT/'services/releases'/refs['autoscribe-services'])
+    point(ROOT/'model-management/current', services/'scripts')
+    (ROOT/'model-management/data').mkdir(exist_ok=True)
     common = export(args.sources/'biznet-common', refs['biznet-common'],
                     ROOT/'common/releases'/refs['biznet-common'])
     for name in ('extensions', 'templates', 'autoscribe-pipeline'):
@@ -215,7 +234,7 @@ def bootstrap(args):
             run('/usr/bin/npm', 'ci', '--prefix', ROOT/'post')
             release = load('post_release', target/'release.py')
             deps = dict(post=binary, python=PYTHON, hugo=Path('/usr/local/bin/hugo'), node=Path('/usr/bin/node'),
-                npm=Path('/usr/share/nodejs/npm/bin/npm-cli.js'), wrangler=ROOT/'post/node_modules/wrangler/bin/wrangler.js',
+                npm=Path('/usr/bin/npm').resolve(), wrangler=ROOT/'post/node_modules/wrangler/bin/wrangler.js',
                 presentation=target/'site')
             write(target/'release-manifest.json', release.create(target, refs[name], deps, recovery_releases=[]))
         point(ROOT/name/'current', target)
@@ -281,6 +300,7 @@ def bootstrap(args):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--activate', action='store_true', help='Activate new selections only after checking existing jobs are quiescent')
     parser.add_argument('--sources', type=Path, required=True)
     parser.add_argument('--cargo', type=Path, required=True)
     parser.add_argument('--build-root', type=Path, required=True)
@@ -288,4 +308,5 @@ if __name__ == '__main__':
     parser.add_argument('--configuration', required=True)
     args = parser.parse_args()
     args.build_root.mkdir(parents=True, exist_ok=True)
+    ACTIVATE = args.activate
     bootstrap(args)
