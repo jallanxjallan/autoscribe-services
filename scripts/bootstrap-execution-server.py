@@ -1,0 +1,291 @@
+#!/home/jeremy/Python3.13Env/bin/python
+"""Bootstrap the same immutable execution releases on a fresh deployment host.
+
+Requires pre-created, operator-owned /opt/autoscribe, /opt/agents and
+/var/lib/autoscribe, the existing Python 3.13 environment, Redis and a modern
+Rust toolchain. Sources must be clean, committed and pushed. Never enables
+production authority, starts a pipeline or installs a recovery timer.
+"""
+import argparse
+from hashlib import sha256
+import importlib.util
+import io
+import json
+import os
+from pathlib import Path
+import runpy
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+
+ROOT = Path('/opt/autoscribe')
+AGENTS = Path('/opt/agents')
+STATE = Path('/var/lib/autoscribe')
+GIT = Path.home()/'.local/bin/git.py'
+PYTHON = Path('/home/jeremy/Python3.13Env/bin/python')
+sys.dont_write_bytecode = True
+NATIVE = ('srv-output', 'srv-writeback', 'srv-control-ingest', 'srv-plan-select')
+
+
+def run(*args, **kwargs):
+    return subprocess.check_output([str(x) for x in args], text=True, **kwargs).strip()
+
+
+def git(repo, *args):
+    return run(PYTHON, GIT, '-C', repo, *args)
+
+
+def digest(path):
+    return sha256(path.read_bytes()).hexdigest()
+
+
+def files(root):
+    return {str(p.relative_to(root)): digest(p) for p in sorted(root.rglob('*'))
+            if p.is_file() and not p.is_symlink() and '__pycache__' not in p.parts}
+
+
+def write(path, value):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    raw = (json.dumps(value, indent=2, sort_keys=True)+'\n').encode()
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as stream:
+        stage = Path(stream.name)
+        stream.write(raw); stream.flush(); os.fsync(stream.fileno())
+    stage.chmod(0o600); stage.replace(path)
+
+
+def point(path, target):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.exists() or path.is_symlink():
+        if not path.is_symlink():
+            raise ValueError('Preserving existing non-symlink selection: '+str(path))
+        if path.resolve() == target.resolve(): return
+        raise ValueError('Existing selection requires explicit release activation: '+str(path))
+    path.symlink_to(target)
+
+
+def export(repo, revision, target):
+    target.parent.mkdir(parents=True, exist_ok=True)
+    raw = subprocess.check_output([str(PYTHON), str(GIT), '-C', str(repo), 'archive', revision])
+    with tempfile.TemporaryDirectory(dir=target.parent, prefix='.bootstrap-') as work:
+        stage = Path(work)/'source'; stage.mkdir()
+        with tarfile.open(fileobj=io.BytesIO(raw)) as archive:
+            if any(item.issym() or item.islnk() for item in archive.getmembers()):
+                raise ValueError('Unexpected source symlink')
+            archive.extractall(stage, filter='data')
+        if target.exists():
+            expected = files(stage)
+            actual = files(target)
+            if any(actual.get(name) != value for name, value in expected.items()):
+                raise ValueError('Existing immutable source differs: '+str(target))
+        else:
+            stage.rename(target)
+    return target
+
+
+def load(name, path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
+    return module
+
+
+def bootstrap(args):
+    os.umask(0o077)
+    if sys.version_info[:2] != (3, 13): raise ValueError('Existing Python 3.13 environment required')
+    for root in (ROOT, AGENTS, STATE):
+        if not root.is_dir() or not os.access(root, os.W_OK):
+            raise ValueError('Operator-owned deployment directory required: '+str(root))
+    run('/usr/bin/redis-cli', 'PING')
+    names = ('autoscribe-server', 'autoscribe-control', 'autoscribe-services', 'biznet-common',
+             'biznet-agent', 'extensions', 'templates', 'post', 'publish', 'autoscribe-pipeline',
+             'biznet-client-common','autoscribe-client','post-client','publish-client','biznet-client','model-management-client')
+    refs = {}
+    for name in names:
+        repo = args.sources/name
+        if git(repo, 'status', '--porcelain'): raise ValueError('Uncommitted source: '+name)
+        refs[name] = git(repo, 'rev-parse', 'HEAD')
+        if git(repo, 'rev-parse', 'origin/main') != refs[name]:
+            raise ValueError('Source must be pushed to authoritative main: '+name)
+    deployment = ROOT/'deployment.json'
+    if deployment.exists():
+        value = json.loads(deployment.read_bytes())
+        if value.get('server_id') != args.server_id or value.get('production_writes') is not False:
+            raise ValueError('Existing deployment authority requires explicit reconciliation')
+    else:
+        write(deployment, dict(schema='autoscribe.deployment.v1', server_id=args.server_id,
+              production_writes=False, services_policy=str(ROOT/'services.toml'),
+              reason='Credential rotation and competing-writer fencing not yet established'))
+    # This is an alias to the existing interpreter environment, not a new venv.
+    point(ROOT/'.venv', PYTHON.parent.parent)
+    os.environ['AUTOSCRIBE_DEPLOYMENT'] = str(deployment)
+    services = export(args.sources/'autoscribe-services', refs['autoscribe-services'],
+                      ROOT/'services/releases'/refs['autoscribe-services'])
+    common = export(args.sources/'biznet-common', refs['biznet-common'],
+                    ROOT/'common/releases'/refs['biznet-common'])
+    for name in ('extensions', 'templates', 'autoscribe-pipeline'):
+        export(args.sources/name, refs[name], ROOT/name/'releases'/refs[name])
+    # Install the shared server library from the immutable, committed release.
+    run(PYTHON, '-m', 'pip', 'install', '--no-deps', str(common))
+    native_target = args.build_root
+    run(args.cargo, 'build', '--release', '--locked', '--manifest-path',
+        services/'Cargo.toml', '--target-dir', native_target,
+        *[item for name in NATIVE for item in ('--bin', name)])
+    engine_name = 'qualified-'+refs['autoscribe-server'][:12]+'-'+sha256(json.dumps(refs,sort_keys=True).encode()).hexdigest()[:20]
+    engine = ROOT/'services/releases'/engine_name
+    if engine.exists(): raise ValueError('Engine already prepared; inspect existing manifest before activating')
+    engine.mkdir()
+    source = export(args.sources/'autoscribe-server', refs['autoscribe-server'],
+                    ROOT/'engine/releases'/refs['autoscribe-server'])
+    shutil.copytree(source/'app', engine/'app')
+    shutil.copytree(common/'python/biznet_common', engine/'app/biznet_common')
+    shutil.copytree(args.sources/'extensions/scripts', engine/'extensions/scripts')
+    for name in ('registry.json', 'capabilities.json'):
+        shutil.copy2(args.sources/'extensions'/name, engine/'extensions'/name)
+    builder = load('engine_release', source/'release.py')
+    builder.relocate_registry(engine, engine)
+    (engine/'bin').mkdir()
+    for name in NATIVE: shutil.copy2(native_target/'release'/name, engine/'bin'/name)
+    control_repo = ROOT/'control.git'
+    if not control_repo.exists(): run(PYTHON, GIT, 'clone', '--bare', args.sources/'autoscribe-control', control_repo)
+    policy = ROOT/'services.toml'
+    if not policy.exists():
+        policy.write_text('[paths]\nrepo_roots=['+json.dumps(str(ROOT))+']\n'+
+            'effect_key_file='+json.dumps(str(STATE/'effect.key'))+'\n'+
+            'effects_db='+json.dumps(str(STATE/'effects.sqlite'))+'\n'+
+            'control_db='+json.dumps(str(STATE/'control.sqlite'))+'\n'+
+            'ledger_db='+json.dumps(str(STATE/'ledger.sqlite'))+'\n'+
+            '[git]\ndefault_branch="main"\nuser_name="AutoScribe"\nuser_email="autoscribe@localhost"\n')
+    run(engine/'bin/srv-control-ingest', '--policy', policy, '--repo', control_repo,
+        '--commit', refs['autoscribe-control'], '--db', STATE/'control.sqlite')
+    selected = dict(AUTOSCRIBE_CONTROL_DB=str(STATE/'control.sqlite'),
+        AUTOSCRIBE_RELEASE_ROOT=str(engine), AUTOSCRIBE_EXTENSION_REGISTRY=str(engine/'extensions/registry.json'),
+        AUTOSCRIBE_REDIS_HOST='127.0.0.1', AUTOSCRIBE_REDIS_PORT='6379',
+        AUTOSCRIBE_RUNTIME_RETENTION_SECONDS='259200',
+        EXTENSIONS_ROOT=str(ROOT/'extensions/releases'/refs['extensions']),
+        TEMPLATES_ROOT=str(ROOT/'templates/releases'/refs['templates']),
+        AUTOSCRIBE_PANDOC=str(Path.home()/'.local/bin/pandoc'), AUTOSCRIBE_RCLONE='/usr/bin/rclone')
+    revisions = dict(autoscribe=refs['autoscribe-server'], common=refs['biznet-common'],
+        control=refs['autoscribe-control'], services=refs['autoscribe-services'],
+        extensions=refs['extensions'], templates=refs['templates'])
+    (engine/'bin/asc').write_text(builder.launcher(engine, selected, revisions)); (engine/'bin/asc').chmod(0o755)
+    sys.path.insert(0, str(engine/'app'))
+    from asc.ssh_jobs import initialize
+    initialize(STATE/'ledger.sqlite')
+    from asc.submission_intake import SCHEMA
+    import sqlite3
+    with sqlite3.connect(STATE/'ledger.sqlite') as db:
+        db.execute(SCHEMA)
+    common_models = runpy.run_path(str(common/'python/biznet_common/llm.py'))['MODELS']
+    write(engine/'manifest.json', dict(schema='autoscribe.qualified-release.v1', release_id=engine_name,
+        revisions=revisions, installed_engine=str(engine), selected_environment=selected,
+        model_catalogue=dict(common_models), native_binaries=list(NATIVE),
+        runtime_configuration=dict(file=str(policy), ledger_parameter='paths.ledger_db'),
+        files={engine_name+'/'+name: value for name,value in files(engine).items()}, resource_files={}))
+    point(ROOT/'app', engine/'app'); point(ROOT/'services/current', engine)
+    point(Path.home()/'.local/bin/asc', engine/'bin/asc')
+    agent = export(args.sources/'biznet-agent', refs['biznet-agent'], AGENTS/'releases'/refs['biznet-agent'])
+    shutil.copytree(common/'python/biznet_common', agent/'biznet_common')
+    config = json.loads((agent/'plan-manager.json').read_bytes())
+    if config['common_commit'] != refs['biznet-common']: raise ValueError('Agent Common pin differs')
+    write(agent/'manifest.json', dict(schema='biznet.workbench.release.v1', agent=refs['biznet-agent'],
+        common=refs['biznet-common'], runtime_release=engine_name, files=files(agent)))
+    run(PYTHON, '-B', agent/'describe-runtime.py', agent/'capability-contracts.json', '--runtime', engine/'app')
+    manifest = json.loads((agent/'manifest.json').read_bytes())
+    manifest['files']['capability-contracts.json'] = digest(agent/'capability-contracts.json')
+    write(agent/'manifest.json', manifest)
+    point(AGENTS/'current', agent)
+    for name in ('post', 'publish'):
+        target = export(args.sources/name, refs[name], ROOT/name/'releases'/refs[name])
+        if name == 'publish':
+            worker = load('publication_worker', target/'typst/destination-guide/composition_worker.py')
+            ext = ROOT/'extensions/releases'/worker.EXTENSIONS_RELEASE
+            export(args.sources/'extensions', worker.EXTENSIONS_RELEASE, ext)
+            write(target/'release-manifest.json', dict(schema='publish.release.v2', candidate_commit=refs[name],
+                extensions_commit=worker.EXTENSIONS_RELEASE, extensions_root=str(ext),
+                previous_release=None, publish_files=files(target), extensions_files=files(ext)))
+        else:
+            post_target = args.build_root/'post'
+            run(args.cargo, 'build', '--release', '--locked', '--manifest-path', target/'Cargo.toml', '--target-dir', post_target)
+            binary = ROOT/'post/bin/post'; binary.parent.mkdir(exist_ok=True)
+            shutil.copy2(post_target/'release/post', binary)
+            # Node dependencies are installed outside the immutable Python/source tree.
+            shutil.copy2(target/'package.json', ROOT/'post/package.json')
+            shutil.copy2(target/'package-lock.json', ROOT/'post/package-lock.json')
+            run('/usr/bin/npm', 'ci', '--prefix', ROOT/'post')
+            release = load('post_release', target/'release.py')
+            deps = dict(post=binary, python=PYTHON, hugo=Path('/usr/local/bin/hugo'), node=Path('/usr/bin/node'),
+                npm=Path('/usr/share/nodejs/npm/bin/npm-cli.js'), wrangler=ROOT/'post/node_modules/wrangler/bin/wrangler.js',
+                presentation=target/'site')
+            write(target/'release-manifest.json', release.create(target, refs[name], deps, recovery_releases=[]))
+        point(ROOT/name/'current', target)
+    publish = ROOT/'publish/current'
+    (ROOT/'publish/fonts').mkdir(exist_ok=True)
+    run(PYTHON, publish/'platforms/deploy-configuration', args.configuration)
+    import yaml
+    font_spec=yaml.safe_load((ROOT/'publish/configuration/current/Print/fonts.yaml').read_text())
+    template_root=ROOT/'templates/releases'/refs['templates']/'typst/narrative-book'
+    for name, expected in font_spec['files'].items():
+        source_font=template_root/name
+        if digest(source_font)!=expected: raise ValueError('Canonical font fingerprint differs: '+name)
+        target_font=ROOT/'publish/fonts'/name
+        if target_font.exists() and digest(target_font)!=expected: raise ValueError('Preserving conflicting font: '+name)
+        if not target_font.exists(): shutil.copy2(source_font,target_font)
+    point(Path.home()/'.local/bin/publish-submit', publish/'platforms/publish-submit')
+    ledger_entry=services/'scripts/publication-ledger.py'
+    ledger_entry.chmod(0o755)
+    point(Path.home()/'.local/bin/publication-ledger', ledger_entry)
+    (Path.home()/'incoming').mkdir(exist_ok=True)
+    (Path.home()/'.local/state/post').mkdir(parents=True, exist_ok=True)
+    # Existing user services are the execution infrastructure; recovery timers stay retired.
+    config_dir = Path.home()/'.config/autoscribe'; config_dir.mkdir(exist_ok=True)
+    unit_dir = Path.home()/'.config/systemd/user'; unit_dir.mkdir(parents=True, exist_ok=True)
+    unit = unit_dir/'biznet-workbench.service'
+    if unit.exists(): raise ValueError('Preserving existing Workbench service; explicit reconciliation required')
+    unit.write_text('[Unit]\nDescription=Local execution Workbench\nAfter=network-online.target\n[Service]\n'+
+        'WorkingDirectory='+str(agent)+'\nEnvironmentFile='+str(config_dir/'credentials.env')+'\n'+
+        'Environment=AUTOSCRIBE_CONTROL_REPO='+str(control_repo)+'\n'+
+        'Environment=AUTOSCRIBE_DEPLOYMENT='+str(deployment)+'\nEnvironment=PYTHONDONTWRITEBYTECODE=1\n'+
+        'ExecStart='+str(PYTHON)+' -B '+str(agent/'workbench.py')+'\nUMask=0077\nNoNewPrivileges=yes\n'+
+        'Restart=on-failure\nRestartSec=5\n[Install]\nWantedBy=default.target\n')
+    clients={}
+    for name in ('biznet-client-common','autoscribe-client','post-client','publish-client','biznet-client','model-management-client'):
+        client=export(args.sources/name,refs[name],ROOT/'clients/releases'/(name+'-'+refs[name]))
+        package=client/name.replace('-','_')
+        provenance=package/'provenance.json'
+        metadata=json.loads(provenance.read_bytes()) if provenance.exists() else {}
+        import tomllib
+        version=tomllib.loads((client/'pyproject.toml').read_text())['project']['version']
+        metadata.update(source_repository='https://github.com/jallanxjallan/'+name,
+            source_commit=refs[name],source_dirty=False,version=version,
+            implementation='python',build_provenance='generated from committed source archive')
+        write(provenance,metadata)
+        run(PYTHON,'-m','pip','install','--no-deps',client)
+        clients[name]=dict(commit=refs[name],version=version,artifact_files=files(client))
+    point(Path.home()/'.local/bin/execution-server', PYTHON.parent/'execution-server')
+    servers=config_dir/'servers.json'
+    if not servers.exists():
+        write(servers,dict(schema='autoscribe.servers.v1',selected=args.server_id,legacy_job_server='biznet',
+            servers={args.server_id:dict(label='Local',transport='local',workbench_url='http://127.0.0.1:8765'),
+                     'biznet':dict(label='Biznet',transport='ssh',endpoint='biznet',availability='unavailable')},job_authorities={}))
+    for name in names:
+        if git(args.sources/name, 'rev-parse', 'HEAD') != refs[name] or git(args.sources/name, 'status', '--porcelain'):
+            raise ValueError('Source changed during installation: '+name)
+    write(ROOT/'installation-manifest.json', dict(schema='autoscribe.installation.v1', server_id=args.server_id,
+        revisions=refs, publishing_configuration=args.configuration, python=str(PYTHON),
+        python_version=run(PYTHON, '--version'), cargo=run(args.cargo, '--version'),
+        workbench=str(agent), engine=str(engine), production_writes=False, clients=clients, fonts=font_spec['files'],
+        recovery_timers_installed=False, bootstrap_source=refs['autoscribe-services']))
+    print('Immutable server releases installed; production writes remain disabled. Start Workbench only after credentials are restored.')
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--sources', type=Path, required=True)
+    parser.add_argument('--cargo', type=Path, required=True)
+    parser.add_argument('--build-root', type=Path, required=True)
+    parser.add_argument('--server-id', required=True)
+    parser.add_argument('--configuration', required=True)
+    args = parser.parse_args()
+    args.build_root.mkdir(parents=True, exist_ok=True)
+    bootstrap(args)
