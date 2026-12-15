@@ -1,210 +1,187 @@
-# LOCAL-SERVER-INSTALLATION-001-IMPLEMENTATION-REPORT
+# LOCAL-SERVER-INSTALLATION-001 — Implementation report
 
-Date: 15 December 2026 (Asia/Jakarta).
-Status: **BLOCKED DURING PREFLIGHT — installation and implementation incomplete.**
+15 December 2026 · Asia/Jakarta. Supersedes the earlier blocked preflight report.
 
-The local server is **not ready for normal production work**. No application release,
-client update, new Python dependency, execution service, production authority switch,
-public deployment or paid model call was installed or performed in this attempt.
-This report is a resumable preflight record, not an installation-success report.
+## Installed outcome and readiness
 
-## Blocking conditions
+Local software installation is complete. Workbench is running on
+`http://127.0.0.1:8765`, with Plan Manager, Publishing Manager and Website Manager.
+Local is the default execution server. All three manager backend reads passed;
+17 Control plans and three durable publication registrations are accessible.
+The documentation command uses an installed materialized release and shared server
+selection. Existing Python 3.13.18 was reused; no additional environment was created.
 
-1. The established deployment paths `/opt/autoscribe` and `/opt/agents` are absent on
-   this NUC. `/opt` is root-owned. The existing AutoScribe installer explicitly
-   requires effective UID 0, and the existing Workbench installer creates system
-   services. `sudo -n /usr/bin/true` fails with the process **no new privileges**
-   restriction, including when run outside the filesystem sandbox. Administrator
-   execution must be made available before these established installers can run.
-   No alternative runtime hierarchy was invented. A user-prefix installation would
-   require additional source changes and an agreed runtime location; it is not
-   implemented or presented as equivalent to the established installers.
-2. Credential rotation and revocation of Biznet's production access have not been
-   established. The existing local Dropbox credential permits a metadata read, but
-   that does not prove the old server is fenced. No production writes were enabled.
-   The local Workbench credential environment file
-   `~/.config/autoscribe/credentials.env` is absent. Replacement credentials must
-   use the established secure mechanism; none were printed, copied into this report
-   or committed. The executor asked the operator about secure replacements and
-   administrator access; those questions remain pending at report creation.
+**Local operations are authorized and available. Normal public website/configuration
+production mutations are not enabled:** Post acceptance/deployment and manager
+configuration application remain gated until competing external writers and the
+old Biznet credentials are fenced. A local selector is not claimed to fence Biznet.
+No additional approval is required merely to operate the local server.
+Accepted-job rerun implementation was explicitly deferred by Jeremy and is not
+installed. This is not a claim that every original migration enhancement is complete.
 
-Root access and fencing are separate conditions. Restoring administrator access
-alone does not authorize unsafe competing production writers.
+## Repository-free deployment and exact provenance
 
-## Authoritative source inventory
+Execution runtimes contain actual files and release manifests, never persistent
+repositories or mirrors. Control is now read from checksummed files under
+`/opt/autoscribe/control/releases/<commit>`. The obsolete `/opt/autoscribe/control.git`
+was removed only after verifying it had no unique commits. Final inspection found
+zero Git repositories under `/opt/autoscribe`, `/opt/agents` and `/var/lib/autoscribe`.
+Existing authoring-vault repositories and unrelated development changes were preserved.
 
-The current repository register was fetched from autoscribe-client main using
-`/home/jeremy/Python3.13Env/bin/python /home/jeremy/.local/bin/git.py`.
-Fresh SSH checkouts of all 18 registered repositories were obtained from GitHub.
-These are **examined source revisions, not newly installed revisions**.
+Installers/updaters fetch exact GitHub commits through git.py and export files.
+Plan Manager uses disposable checkouts for explicit reconciliation and approved
+source editing, then materializes the accepted commit and compiles the catalogue.
+No server Git receive hook is required. Temporary installation checkouts and
+compiler output are removed at handover; deferred unique source is archived.
 
-| Repository | GitHub main examined |
+| Installed source | Exact GitHub revision |
 | --- | --- |
-| autoscribe-client | `585910d113863f4788c13ccb2211e9456cfc56d5` |
+| autoscribe-client | `06dfcd7f2dda36994d0a7e4415d1c29dd1c8a07c` |
 | autoscribe-control | `5e9423e4af2e6ffba37e58dfa199e2a90a420a70` |
 | autoscribe-pipeline | `9cd2f2c85768ef9f45e6aa2cf0e1adbde116a41f` |
-| autoscribe-server | `5da9df069c863df737288eb3213b3f44b981f749` |
-| autoscribe-services | `793d9c2465034f6cd6fa0ac054bfa27b74e6c6e5` |
-| biznet-agent | `de851cdf6018d3d46b9cfad568827e7c8349f0db` |
-| biznet-client | `be836e778a439e7451a98cd8072cbc470ec704b6` |
-| biznet-client-common | `f09b053469650e226c4cfdcc070f286c071683f0` |
-| biznet-common | `05f887fd4543fdf44744c80dde4206f2f89cb1ac` |
-| documentation-index | `ac21a914537041d41faf35eef6c53cc40aa3c54e` |
+| autoscribe-server | `b99b6de92751454b623d03666c94643870f98cfe` |
+| autoscribe-services | `47605f8ae26fade007e611fd56b08259320d734c` |
+| biznet-agent | `a363d94c49f56a5fa3e3b4061599db129da17974` |
+| biznet-client | `1787f147fc4913fff526276a9528c6db7fdcefd5` |
+| biznet-client-common | `0481d8349f8fdc0ea6cad9693e63c4d40de6a027` |
+| biznet-common | `e1ce4103ca4a080b36d917d76a392f95a87c4b3a` |
+| documentation-index | `4b0feeaeced6e8abc1e775adfadf160bad44ce4e` |
 | extensions | `c84b130f4df580cf95d2d8964f8911d58030a700` |
-| model-management-client | `174f53ca34f3ade5f36346ed7ad6e5dfc902fc59` |
-| obsidian | `831f30cb02da1683ae8f01b4f02b874e6b870474` |
-| post | `1e21b475631a20eb487ef2af171bec1c6c34e47e` |
-| post-client | `d612075b1894d20cdeca3dd9c64e90c96a165dda` |
-| publish | `48903eab80c80db3d2586274b5d525923e96c2f2` |
-| publish-client | `783ee5138d18451f5dcd6ba4930162b7049f68f5` |
+| model-management-client | `150b80cb66dc41d25c8c5b8c7c2513281336eb61` |
+| post | `d935ded3dff9368cf82efd9d23a920f779c0b771` |
+| post-client | `11f2ee5852f75d6b6cbf5cd3104faaba988ffbfb` |
+| publish | `e8c05cdf587b69b0c3fe7f58ba73e61f36b822a9` |
+| publish-client | `7583a3438c184a9fde35b0e26b54c9aa3e0c4933` |
 | templates | `5d3fce141e2e8892e1013d0f48260b9e742a0430` |
 
-Publish `publishing-config` was fetched separately at `a60dc82532127cc1dfa7db0a920ce49d75bc424b`.
-Applicable AGENTS.md files in the initial 16 application checkouts were read.
-The final Obsidian and Model Management client checkouts were fetched for inventory;
-no implementation was begun in them.
+Publishing configuration: `a60dc82532127cc1dfa7db0a920ce49d75bc424b`.
+Installed engine: `/opt/autoscribe/services/releases/qualified-b99b6de92751-9db56ce54f0528f11842`.
+Workbench release: `/opt/agents/releases/workbench-a363d94c49f5-e1ce4103ca4a-9db56ce54f0528f11842`.
+Bootstrap implementation: `47605f8ae26fade007e611fd56b08259320d734c`.
+The complete installed file, dependency/source and nine-font fingerprint inventory
+is retained in `LOCAL-SERVER-INSTALLATION-001-installed-manifest.json` and
+`/opt/autoscribe/installation-manifest.json`. The final report commit changes
+documentation only; it does not relabel the installed implementation revisions.
 
-Source checkouts for this still-active order are under
-`/tmp/local-server-installation-001`. They are disposable GitHub clones, not runtime
-installations. No copied runtime or additional virtual environment was created.
-Existing `/home/jeremy/Codex` repositories were inspected through git.py; Post
-client has seven modified/untracked status entries and Publish has four. Those
-changes were preserved. All other inspected existing repositories were clean.
-No reset, checkout replacement, source overwrite or application commit was made.
+## Completed migration and service changes
 
-## Installed provenance reconciliation
+Preserved the five universal authoring types, root Manifest composition,
+server-resolved immutable production inputs, Review-first publishing, stable
+identities/routes, Dropbox accepted sources/receipts, explicit website deployment
+and manual external reposting. No authored vault files were changed.
 
-Read-only `--build-info` checks returned:
+Post now launches each newly accepted job as a finite transient unit. Post and
+Publish recovery service/timer definitions were removed from deployment source;
+automatic recovery commands are disabled. Explicit status inspection reports
+interrupted/indeterminate work without restarting it. Latent Publish abandoned-job
+inspection no longer resumes pipelines. Existing serialization locks remain where
+they protect actual application commits. Redis and Workbench are retained as
+ordinary infrastructure/request-serving services; no idle pipeline worker was added.
 
-| Existing client | Installed revision | Reconciliation |
-| --- | --- | --- |
-| Dispatch / Retrieve | `ec54e0f96622d55e008e54ed93f699bf7f2d4e3d` | Older than current AutoScribe client main; update still required |
-| Post | `d612075b1894d20cdeca3dd9c64e90c96a165dda` | Matches current Post client main |
-| Publish | `783ee5138d18451f5dcd6ba4930162b7049f68f5` | Matches current Publish client main |
+Shared terminal outcome records retain job/server, stage/reason, diagnostics,
+input/artifact locations, external-change evidence and manual recovery guidance.
+Receipts survive notification failure; desktop notification is best effort and
+adds no notification daemon. Origin server identity is persisted with intake/jobs
+and receipts. Historical origin remains explicitly Biznet rather than being
+silently relabelled Local.
 
-Their existing executable links select the existing Python 3.13 environment.
-The interpreter was reverified as **Python 3.13.18** at
-`/home/jeremy/Python3.13Env/bin/python`.
-The latest remote reports identify Post `1e21b475…`, Publish `48903eab…`,
-Workbench implementation `2b217124…` (report-inclusive main `de851cdf…`) and
-Common `05f887fd…`; current GitHub source agrees with these reported baselines.
-These are historical Biznet installation records, not evidence of a local install
-or current reachability of the affected server. No Biznet contact was required.
+The generic Website lifecycle capability now supports one destination page plus
+its card/navigation/reference dependencies, with one coherent proposal, one exact
+approval and one coordinated public deployment. Withdrawal retains original raw
+source and restoration history. Unlinking preserves headings and surrounding
+prose. Restoration refuses changed dependencies. Unknown HTML/reference-link
+forms fail closed for explicit editing. Body-only updates reject nested
+frontmatter. General metadata editing, route moves and unrelated multi-page
+transactions are not exposed by this capability. No live proposal or withdrawal
+was submitted as an installation check.
 
-## Migration and recovery reconciliation
+The interrupted website restoration was verified from durable records: completed
+job `b12bb1fa2bf26c4dc1f115b4e396f71e`, public verification
+`2026-12-14T01:16:09.894909+00:00`, source revision
+`abb16ee2866c78e3d0da2fe8007488fac8b0ad4dba45439da74d546b69a731f2`.
+The corrected page matches its valid original bytes, all other page records and
+route identities are unchanged, and none of the 11 retained pages has nested
+frontmatter. This installation did not perform the corrective deployment.
 
-Read the Long Look architecture, authoring structure migration note,
-BIZNET-PUBLISHING-INSTALLATION-003 report/final manifest, Obsidian normalization
-report, latest shared Workbench efficiency report, generic Website Manager paused
-checkpoint and its superseding generic-operations work order. Relevant later
-source confirms finite AutoScribe intake and consolidated Retrieve policy.
-A full remaining-work audit and Dispatch/Retrieve instruction reconciliation are
-not complete and must precede implementation.
+## Commands, failure handling and deferred reruns
 
-Preserve the completed historical migration stages: five universal authoring types,
-root Manifest composition, Git-backed server production configuration, Review-first
-Publish, authored thin clients, permanent identities, and Dropbox accepted sources,
-resolved inputs and publication ledger. Do not rerun older migrations or restore
-retired client daemons. The Dropbox rationalization and vault backups/reports remain
-available in `/home/jeremy/Codex`; no records or authored files were changed here.
+```text
+execution-server --list
+execution-server local
+execution-server biznet
+execution-server
+plans --server local --list
+biznet-workbench --server local
+```
 
-The paused generic Website operations archive is present and readable:
-`/home/jeremy/Codex/WEBSITE-MANAGER-GENERIC-OPERATIONS-001-PAUSED-SOURCE.tar.gz`
-(485 archive entries, including `post/page_lifecycle.py`). It retains unique,
-uncommitted work. The checkpoint explicitly states that the draft implements a
-superseded two-stage design and must not be installed unchanged. Required one-approval
-composable lifecycle operations are still unfinished. Corrective restoration of
-Early Travel Books was in progress at the previous checkpoint; this attempt did
-not establish its terminal outcome. Do not reapprove the invalid failed proposal.
+Selection is remembered until explicitly changed. `--server NAME` is a shared
+noninteractive override. Biznet remains registered as unavailable authenticated
+SSH; future servers are configuration entries. Existing-job operations follow
+recorded authority. Connection errors never silently fail over.
 
-Unrecovered/unverified Biznet-only state includes live Workbench session/proposal
-state, the corrective restoration's final receipt, execution/runtime projections,
-and documentation/model corpus checkpoints. Some may have durable copies, but no
-claim of irrecoverability or successful recovery is made. No unverified executable
-binary or system image was restored.
+On failure, inspect the original job receipt and retained diagnostics. Shared
+outcomes are retained locally under `/var/lib/autoscribe/outcomes` and delivered
+through the existing Dropbox adapter when available. Do not blindly repeat
+uncertain deployment/provider operations. **Accepted-job rerun commands are not
+installed.** Existing `dispatch --retry SUBMISSION_ID` retains its narrow meaning:
+explicit retry of a rejected pre-acceptance submission, not an accepted failed job.
 
-## Services, dependencies and resources
+Deferred source is preserved in
+`LOCAL-SERVER-INSTALLATION-001-RERUN-DEFERRED-20261215T122822Z.tar.gz`
+(SHA-256 `3dd4fb44c6b337e64a090fda3b77742c50c5ced74d42f8eef19c5ad8e3841266`).
+It includes mixed development context; compare final main before selectively
+resuming, and do not apply every archived patch over the installed release.
 
-Read-only system and user unit inventories returned no matching Post, Publish,
-AutoScribe, Biznet or Redis unit files on this NUC. No retired recovery service was
-removed because none was found locally. Their definitions remain in authoritative
-source and must still be retired from deployment procedures. Their remote state
-was not changed. No queue recovery, polling or automatic resubmission was enabled.
-Normal request-serving infrastructure must remain distinct from pipeline recovery.
+## Essential verification and resources
 
-No listener was present on the expected Workbench port 8765 or Redis port 6379.
-Existing unrelated listeners and services were preserved. Source Workbench already
-binds its interface to `127.0.0.1:8765`.
+- Python 3.13.18 and installed client provenance verified; dependency check reported
+  no broken requirements. Pinned Workbench packages and rendering tools installed.
+- Workbench loopback health ready, all three managers registered and backend reads
+  successful. Plan Manager reads 17 checksummed source plans without a repository.
+- Publishing Manager reads three durable book registrations; server configuration
+  resolves three templates at the exact configuration revision above.
+- Website Manager source/configuration inspection and Dropbox metadata access passed.
+- Documentation launcher help succeeded locally without a development checkout.
+- Runtime repository inventory empty; no Post/Publish recovery units running;
+  Redis AOF enabled, loopback binding and noeviction verified.
+- Narrow isolated checks covered transport/origin selection, read-only shared-write
+  protection, retained failure receipt, interruption reporting, receipt-origin schema,
+  generic withdrawal/restoration and preservation of unrelated prose. Pinned Hugo
+  parsed the changed card template with an isolated home-page fixture.
+- No paid model request, commercial book production, real indexing run, public
+  deployment, external publication or operator production approval was performed.
+  Deferred rerun draft checks are not evidence of an installed rerun capability.
 
-Host inventory: Intel Core i3-10110U, 2 cores / 4 logical CPUs; 7.5 GiB RAM,
-about 4.1 GiB available at inspection; 5.7 GiB swap, 134 MiB used; about 92 GiB
-available on the root filesystem. There is no installed local server process whose
-idle CPU/RAM usage could be measured. These figures are host snapshots, not server
-capacity guarantees.
+Idle Workbench sample: 68.2 MiB systemd memory, 1.047 seconds
+cumulative CPU after startup; no pipeline jobs were running. Host inventory was
+four logical CPUs (Core i3-10110U), 7.5 GiB RAM, 5.7 GiB swap and approximately
+92 GiB free root space before temporary builds. No sustained capacity benchmark ran.
 
-Redis executables and a Rust toolchain were not found on PATH. Existing Hugo,
-Node, npm, Typst, Pandoc and rclone commands were found, but complete pinned runtime
-and font qualification was not performed. NiceGUI is absent from the existing
-Python environment. Installed OpenAI 1.99.9 and Pydantic 2.11.7 differ from Workbench's
-pinned OpenAI 3.20.0 and Pydantic 2.13.5; NiceGUI is pinned at 4.1.0. No dependency
-upgrade was performed as an unreviewed partial installation. The authorized
-installation must resolve these in the existing compatible Python environment.
+## Credentials, unrecovered state and replacement provisioning
 
-## Server selection and finite execution
+Existing local credentials were restored through the established owner-only
+`~/.config/autoscribe/credentials.env`; rclone credentials remain owner-only.
+No secrets were printed, committed or placed in ordinary Dropbox data. Rotation
+or revocation of credentials previously resident on Biznet remains outstanding;
+public website/configuration mutations stay gated. No automatic authority return
+to Biznet or automatic failover was configured.
 
-No shared server registry, selector or endpoint resolver was installed. Current
-source still defaults relevant client commands to `biznet`. There is consequently
-**no verified command for switching to Local** yet; no invented command is supplied.
-The requested Local default, remembered selection, noninteractive override,
-originating-server receipts, authority-aware existing-job lookup, and common
-Workbench/catalogue transport integration remain implementation obligations.
+Biznet live Redis/session state and any later indexing/training corpus changes
+were not recovered or declared irrecoverable. Original local indexing checkpoints,
+models/caches and durable records were preserved. No corpus fitting, re-indexing,
+model-weight download or historical runtime image restoration was performed.
 
-AutoScribe source already describes on-demand execution. Uniform Post/Publish
-finite acceptance, terminal receipts, notification, interrupted-job reporting and
-explicit reconciled reruns remain to be implemented and installed. No failure or
-rerun fixture was executed because the installation prerequisites are absent.
-No new failure-notification or rerun command is claimed. Preserve retained original
-inputs and distinguish attempts; never blindly replay an uncertain external effect.
+For another NUC/Biznet/Singapore host, use the same committed
+`autoscribe-services/LOCAL-EXECUTION-SERVER.md` procedure and
+`scripts/bootstrap-execution-server.py`: create operator-owned `/opt/autoscribe`,
+`/opt/agents`, `/var/lib/autoscribe`; provision compatible Python 3.13, Redis and
+listed system tools; restore credentials securely; obtain temporary current GitHub
+checkouts; install pinned dependencies; pass exact configuration commit, server
+identity and a temporary compiler/build path. No working Biznet server is required.
+The current profile uses conventional Linux runtime paths; arbitrary alternate
+path layouts are not advertised as qualified. Secure shared production authority
+before opening the existing external-write gate. Remove temporary checkouts/builds.
 
-## Focused checks actually performed
-
-- Existing Python interpreter version: passed (3.13.18).
-- Authoritative register fetch and 18 source clones through git.py: passed.
-- Separate publishing configuration branch fetch: passed.
-- Existing local Git status inspection: passed; unrelated changes preserved.
-- Installed Dispatch/Retrieve/Post/Publish provenance reads: passed as listed above.
-- Dropbox `files/get_metadata` for `/Data/Operations/publication-ledger`: passed;
-  existing owner-only credential file, folder accessible; no data mutation.
-- Paused source archive inventory: readable; unique source preserved.
-- Minimal CPU/RAM/disk, executable, unit and listener inventory: completed.
-- Administrator execution: blocked by no-new-privileges restriction.
-- Initial sandboxed user-service query could not connect to its bus; the subsequent
-  outside-sandbox read-only system/user inventories completed with no matching units.
-
-No test suite, model request, rendering job, public deployment, commercial book
-production, external publication, synthetic acceptance or production mutation ran.
-Local connectivity, all three installed managers, live plan catalogue, Post/Publish
-resolution, finite failure receipts, reruns, interruption reporting and production
-fencing remain unverified. Source absence was not alleged.
-
-## Replacement VPS provisioning
-
-A reusable provider-independent installer and exact installed dependency/font
-manifest have **not** been completed. The existing installers were inspected and
-contain host/path/bootstrap assumptions, including an already-initialized runtime.
-They cannot honestly be offered as a fresh-server provisioning procedure yet.
-
-Resume with administrator execution available; reconcile retained unique source;
-implement deployment configuration and shared endpoint resolution; retire recovery
-scheduling; implement finite receipt/notification and generic lifecycle contracts;
-build pinned immutable releases from GitHub; restore rotated credentials securely;
-recover durable records without replay; install loopback management services; run
-only the installation checks and isolated failure/rerun checks required by this
-order. Establish enforceable fencing before enabling production writes. Record exact
-revisions, dependencies, fonts and commands before calling the VPS procedure reusable.
-
-## Commit and push
-
-No application implementation changes were made or pushed. This preflight report
-is committed separately in autoscribe-services; its commit/push result is reported
-in the executor's final response. The order remains blocked and incomplete.
+All implementation changes were committed and pushed to their authoritative
+repositories before installation. This final report is committed and pushed to
+autoscribe-services separately. Rerun work remains explicitly deferred.
