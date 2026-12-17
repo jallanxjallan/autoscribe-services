@@ -117,7 +117,7 @@ def bootstrap(args):
         client_prefix = Path(run(args.client_python, '-c', 'import sys; print(sys.prefix)')).resolve(strict=True)
         if client_prefix == server_environment.resolve() or not (client_prefix/'pyvenv.cfg').is_file():
             raise ValueError('Client dependencies require an independent Python environment')
-    credentials_file = args.credentials_file or Path.home()/'.config/autoscribe/credentials.env'
+    credentials_file = args.credentials_file or Path('/etc/autoscribe/credentials.env')
     if not credentials_file.is_absolute() or any(ord(char) < 32 for char in str(credentials_file)):
         raise ValueError('Credential environment file path must be absolute and contain no control characters')
     for root in (ROOT, AGENTS, STATE):
@@ -216,7 +216,7 @@ def bootstrap(args):
         AUTOSCRIBE_RUNTIME_RETENTION_SECONDS='259200',
         EXTENSIONS_ROOT=str(ROOT/'extensions/releases'/refs['extensions']),
         TEMPLATES_ROOT=str(ROOT/'templates/releases'/refs['templates']),
-        AUTOSCRIBE_PANDOC=str(Path.home()/'.local/bin/pandoc'), AUTOSCRIBE_RCLONE='/usr/bin/rclone')
+        AUTOSCRIBE_PANDOC='/usr/bin/pandoc', AUTOSCRIBE_RCLONE='/usr/bin/rclone')
     revisions = dict(autoscribe=refs['autoscribe-server'], common=refs['biznet-common'],
         control=refs['autoscribe-control'], services=refs['autoscribe-services'],
         extensions=refs['extensions'], templates=refs['templates'])
@@ -300,7 +300,9 @@ def bootstrap(args):
     ledger_entry.chmod(0o755)
     point(Path.home()/'.local/bin/publication-ledger', ledger_entry)
     (STATE/'publish/incoming').mkdir(mode=0o700, parents=True, exist_ok=True)
-    (Path.home()/'.local/state/post').mkdir(parents=True, exist_ok=True)
+    (STATE/'post'/'projection').mkdir(mode=0o700, parents=True, exist_ok=True)
+    (STATE/'incoming').mkdir(mode=0o700, parents=True, exist_ok=True)
+    (STATE/'workbench').mkdir(mode=0o700, parents=True, exist_ok=True)
     documentation=export(args.sources/'documentation-index',refs['documentation-index'],ROOT/'documentation-index/releases'/refs['documentation-index'])
     point(ROOT/'documentation-index/current',documentation)
     for command,module in (('documentation-index','nuc_cli.py'),('documentation-index-retrieve','retrieve_corpus.py')):
