@@ -1,8 +1,8 @@
-#!/home/jeremy/Python3.13Env/bin/python
+#!/usr/bin/env python3
 """Bootstrap the same immutable execution releases on a fresh deployment host.
 
 Requires pre-created, operator-owned /opt/autoscribe, /opt/agents and
-/var/lib/autoscribe, the existing Python 3.13 environment, Redis and a modern
+/var/lib/autoscribe, dedicated server and optional client Python environments, Redis and a modern
 Rust toolchain. Sources must be clean, committed and pushed. Never enables
 production authority, starts a pipeline or installs a recovery timer.
 """
@@ -24,7 +24,7 @@ ROOT = Path('/opt/autoscribe')
 AGENTS = Path('/opt/agents')
 STATE = Path('/var/lib/autoscribe')
 GIT = Path.home()/'.local/bin/git.py'
-PYTHON = Path('/home/jeremy/Python3.13Env/bin/python')
+PYTHON = ROOT/'.venv/bin/python'
 sys.dont_write_bytecode = True
 ACTIVATE = False
 NATIVE = ('srv-output', 'srv-writeback', 'srv-control-ingest', 'srv-plan-select')
@@ -35,7 +35,7 @@ def run(*args, **kwargs):
 
 
 def git(repo, *args):
-    return run(PYTHON, GIT, '-C', repo, *args)
+    return run(sys.executable, GIT, '-C', repo, *args)
 
 
 def digest(path):
@@ -73,7 +73,7 @@ def point(path, target):
 
 def export(repo, revision, target, *, generated_provenance=False):
     target.parent.mkdir(parents=True, exist_ok=True)
-    raw = subprocess.check_output([str(PYTHON), str(GIT), '-C', str(repo), 'archive', revision])
+    raw = subprocess.check_output([sys.executable, str(GIT), '-C', str(repo), 'archive', revision])
     with tempfile.TemporaryDirectory(dir=target.parent, prefix='.bootstrap-') as work:
         stage = Path(work)/'source'; stage.mkdir()
         with tarfile.open(fileobj=io.BytesIO(raw)) as archive:
@@ -105,7 +105,21 @@ def load(name, path):
 
 def bootstrap(args):
     os.umask(0o077)
-    if sys.version_info[:2] != (3, 13): raise ValueError('Existing Python 3.13 environment required')
+    server_environment = ROOT/'.venv'
+    if server_environment.is_symlink() or not (server_environment/'pyvenv.cfg').is_file():
+        raise ValueError('Provision the dedicated server environment at '+str(server_environment))
+    base_python = Path(run(PYTHON, '-c', 'import sys; print(sys._base_executable)')).resolve(strict=True)
+    if base_python.is_relative_to('/home/jeremy') or PYTHON.resolve(strict=True).is_relative_to('/home/jeremy'):
+        raise ValueError('Server Python must resolve outside /home/jeremy')
+    if args.client_python:
+        if not args.client_python.is_absolute():
+            raise ValueError('Client interpreter path must be absolute')
+        client_prefix = Path(run(args.client_python, '-c', 'import sys; print(sys.prefix)')).resolve(strict=True)
+        if client_prefix == server_environment.resolve() or not (client_prefix/'pyvenv.cfg').is_file():
+            raise ValueError('Client dependencies require an independent Python environment')
+    credentials_file = args.credentials_file or Path.home()/'.config/autoscribe/credentials.env'
+    if not credentials_file.is_absolute() or any(ord(char) < 32 for char in str(credentials_file)):
+        raise ValueError('Credential environment file path must be absolute and contain no control characters')
     for root in (ROOT, AGENTS, STATE):
         if not root.is_dir() or not os.access(root, os.W_OK):
             raise ValueError('Operator-owned deployment directory required: '+str(root))
@@ -141,8 +155,6 @@ def bootstrap(args):
         write(deployment, dict(schema='autoscribe.deployment.v1', server_id=args.server_id,
               production_writes=False, legacy_server_id='biznet', services_policy=str(ROOT/'services.toml'),
               reason='Credential rotation and competing-writer fencing not yet established'))
-    # This is an alias to the existing interpreter environment, not a new venv.
-    point(ROOT/'.venv', PYTHON.parent.parent)
     rclone=Path.home()/'.local/bin/rclone'
     if not rclone.exists(): point(rclone,Path('/usr/bin/rclone'))
     os.environ['AUTOSCRIBE_DEPLOYMENT'] = str(deployment)
@@ -188,7 +200,7 @@ def bootstrap(args):
     settings=tomllib.loads(policy.read_text())
     with tempfile.TemporaryDirectory(prefix='control-bootstrap-') as work:
         checkout=Path(work)/'source'
-        run(PYTHON,GIT,'clone','--quiet',args.sources/'autoscribe-control',checkout)
+        run(sys.executable,GIT,'clone','--quiet',args.sources/'autoscribe-control',checkout)
         temporary_policy=Path(work)/'services.toml'
         body='[paths]\nrepo_roots=['+json.dumps(str(checkout))+']\n'
         body+='effect_key_file='+json.dumps(settings['paths']['effect_key_file'])+'\n'
@@ -287,7 +299,7 @@ def bootstrap(args):
     ledger_entry=services/'scripts/publication-ledger.py'
     ledger_entry.chmod(0o755)
     point(Path.home()/'.local/bin/publication-ledger', ledger_entry)
-    (Path.home()/'incoming').mkdir(exist_ok=True)
+    (STATE/'publish/incoming').mkdir(mode=0o700, parents=True, exist_ok=True)
     (Path.home()/'.local/state/post').mkdir(parents=True, exist_ok=True)
     documentation=export(args.sources/'documentation-index',refs['documentation-index'],ROOT/'documentation-index/releases'/refs['documentation-index'])
     point(ROOT/'documentation-index/current',documentation)
@@ -304,13 +316,14 @@ def bootstrap(args):
     if unit.exists() and (not ACTIVATE or 'Description=Local execution Workbench' not in unit.read_text()):
         raise ValueError('Preserving existing Workbench service; guarded managed activation required')
     unit.write_text('[Unit]\nDescription=Local execution Workbench\nAfter=network-online.target\n[Service]\n'+
-        'WorkingDirectory='+str(agent)+'\nEnvironmentFile='+str(config_dir/'credentials.env')+'\n'+
+        'WorkingDirectory='+str(agent)+'\nEnvironmentFile='+str(credentials_file)+'\n'+
         'Environment=AUTOSCRIBE_CONTROL_RELEASES='+str(ROOT/'control/releases')+'\n'+
         'Environment=AUTOSCRIBE_DEPLOYMENT='+str(deployment)+'\nEnvironment=PYTHONDONTWRITEBYTECODE=1\n'+
         'ExecStart='+str(PYTHON)+' -B '+str(agent/'workbench.py')+'\nUMask=0077\nNoNewPrivileges=yes\n'+
         'Restart=on-failure\nRestartSec=5\n[Install]\nWantedBy=default.target\n')
     clients={}
-    for name in ('biznet-client-common','autoscribe-client','post-client','publish-client','biznet-client','model-management-client'):
+    client_names = ('biznet-client-common','autoscribe-client','post-client','publish-client','biznet-client','model-management-client')
+    for name in client_names if args.client_python else ():
         client=export(args.sources/name,refs[name],ROOT/'clients/releases'/(name+'-'+refs[name]),generated_provenance=True)
         package=client/name.replace('-','_')
         provenance=package/'provenance.json'
@@ -321,9 +334,10 @@ def bootstrap(args):
             source_commit=refs[name],source_dirty=False,version=version,
             implementation='python',build_provenance='generated from committed source archive')
         write(provenance,metadata)
-        run(PYTHON,'-m','pip','install','--no-deps',client)
+        run(args.client_python,'-m','pip','install','--no-deps',client)
         clients[name]=dict(commit=refs[name],version=version,artifact_files=files(client))
-    point(Path.home()/'.local/bin/execution-server', PYTHON.parent/'execution-server')
+    if args.client_python:
+        point(Path.home()/'.local/bin/execution-server', args.client_python.parent/'execution-server')
     servers=config_dir/'servers.json'
     if not servers.exists():
         write(servers,dict(schema='autoscribe.servers.v1',selected=args.server_id,legacy_job_server='biznet',
@@ -338,7 +352,8 @@ def bootstrap(args):
             raise ValueError('Source changed during installation: '+name)
     write(ROOT/'installation-manifest.json', dict(schema='autoscribe.installation.v1', server_id=args.server_id,
         revisions=refs, publishing_configuration=args.configuration, python=str(PYTHON),
-        python_version=run(PYTHON, '--version'), cargo=run(args.cargo, '--version'),
+        python_version=run(PYTHON, '--version'), base_python=str(base_python),
+        client_python=str(args.client_python) if args.client_python else None, cargo=run(args.cargo, '--version'),
         workbench=str(agent), engine=str(engine), production_writes=False, clients=clients, fonts=font_spec['files'],
         recovery_timers_installed=False, bootstrap_source=refs['autoscribe-services']))
     print('Immutable server releases installed; production writes remain disabled. Start Workbench only after credentials are restored.')
@@ -348,6 +363,8 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--activate', action='store_true', help='Activate new selections only after checking existing jobs are quiescent')
     parser.add_argument('--sources', type=Path, required=True)
+    parser.add_argument('--credentials-file', type=Path, help='Pre-provisioned Workbench credential environment file')
+    parser.add_argument('--client-python', type=Path, help='Interpreter in an independent client environment')
     parser.add_argument('--cargo', type=Path, required=True)
     parser.add_argument('--build-root', type=Path, required=True)
     parser.add_argument('--server-id', required=True)
