@@ -106,6 +106,7 @@ def write_bundle(args, root):
     for name in asset_paths:
         copy_verified(reference / name, root / "assets" / name, reference_checks[name])
     copy_verified(args.biznet_pandoc, root / "assets/tools/pandoc", PANDOC_SHA256)
+    (root / "assets/tools/pandoc").chmod(0o755)
     copy_verified(args.rclone, root / "assets/tools/rclone", RCLONE_SHA256)
     post_tools = {
         component: {"sha256": value["sha256"], "version": inventory["post_versions"][component]}
@@ -118,7 +119,9 @@ def write_bundle(args, root):
         "target": {"architecture": "x86_64", "python": "3.13.15", "glibc": "2.39"},
         "assets": {
             "typst": inventory["tools"]["typst"],
-            "git.py": inventory["tools"]["git.py"],
+            "git.py": {"sha256": inventory["tools"]["git.py"]["sha256"],
+                       "nuc_backend_version": inventory["tools"]["git.py"]["version"],
+                       "biznet_backend_version": "git version 2.43.0"},
             "pandoc": {"version": "3.12.1", "sha256": PANDOC_SHA256},
             "rclone": {"version": "1.75.1", "sha256": RCLONE_SHA256},
             "post-native": {"version": inventory["post_versions"]["post"], "sha256": reference_checks["post/bin/post"]},
