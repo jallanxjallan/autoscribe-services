@@ -39,7 +39,10 @@ def content_hash(raw):
 def _credential():
     # Reuse the deployed secret mechanism. Never expose token/config contents in
     # errors, process arguments, records, logs or build provenance.
-    path = Path.home() / '.config/rclone/rclone.conf'
+    configured_path = os.environ.get('RCLONE_CONFIG')
+    path = Path(configured_path) if configured_path else Path.home() / '.config/rclone/rclone.conf'
+    if not path.is_absolute():
+        raise StorageError('Dropbox credential file path must be absolute')
     info = path.stat()
     if path.is_symlink() or info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) & 0o077:
         raise StorageError('Existing Dropbox credential file must be owner-only')
