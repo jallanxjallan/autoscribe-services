@@ -138,12 +138,18 @@ immutable package or fetch a result under the configured client partition. No
 route exposes approvals, receipts, arbitrary paths or Resources. The service
 checks its systemd credential before starting.
 
-Courier source commit is `53d5b355fe64830f591ba35887aa3d9c12cd604b` in
+Courier source commit is `23f7bfdac3283ca7e4159bfaf0be30e80982259d` in
 biznet-common. The NUC installer stages the checked Python archive and systemd
 units, checks the socket permissions and starts only the courier. It does not
 enable the socket across boot, migrate an existing application route or create
 a Dropbox root. Archive SHA-256 is
-`8f64a6ff51c4465816a99b58a036d0911e2f107e240444f67db5c553c734420e`.
+`df3da7ff38f87f70549d19b5f55b478de38fd8e429b0091232f25529579cf82b`.
+
+The first NUC installation verified socket ownership and role access before
+rolling back on a credential startup failure. The NUC's systemd 249 sets up
+credentials for the main service command, after running start-pre commands. The
+updated service reads the actual credential directory in the main process and
+signals readiness after validating the credential and inherited listener.
 
 Rollback of the standalone courier is to stop
 `autoscribe-job-courier.service` and `autoscribe-job-courier.socket`. The

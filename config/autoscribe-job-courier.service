@@ -5,14 +5,14 @@ After=network-online.target
 Wants=network-online.target
 
 [Service]
-Type=exec
+Type=notify
+NotifyAccess=main
+TimeoutStartSec=15
 User=autoscribe-pipeline
 Group=autoscribe-pipeline
 Sockets=autoscribe-job-courier.socket
-ExecStartPre=/usr/bin/python3.13 -I -B /usr/local/lib/autoscribe-job-courier.pyz --principal nuc --check-installation
 ExecStart=/usr/bin/python3.13 -I -B /usr/local/lib/autoscribe-job-courier.pyz --principal nuc
 LoadCredential=dropbox:/etc/autoscribe/rclone.conf
-Environment=RCLONE_CONFIG=/run/credentials/autoscribe-job-courier.service/dropbox
 Environment=SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
 UMask=0077
 NoNewPrivileges=yes

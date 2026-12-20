@@ -27,11 +27,11 @@ cleanup() {
     status=$?
     trap - EXIT
     if [ "$status" -ne 0 ]; then
-        if [ "$service_started" = yes ]; then
-            /usr/bin/systemctl stop autoscribe-job-courier.service || :
-        fi
         if [ "$started" = yes ]; then
             /usr/bin/systemctl stop autoscribe-job-courier.socket || :
+        fi
+        if [ "$service_started" = yes ]; then
+            /usr/bin/systemctl stop autoscribe-job-courier.service || :
         fi
         for path in $created; do
             /usr/bin/rm -f "$path"
