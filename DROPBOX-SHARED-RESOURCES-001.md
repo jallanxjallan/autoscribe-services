@@ -165,6 +165,50 @@ The installer reported the courier ready before checking credential access.
 No job, acceptance test or Dropbox write was run. The existing Workbench service
 and client submission paths still require integration with the dedicated roles.
 
+## AutoScribe ID-only source integration
+
+The staged AutoScribe endpoint accepts `asc client handoff UUID` under the
+dedicated pipeline UID. It records the canonical UUID and local authority in
+the runtime ledger before acknowledging. The acknowledgement path has no
+Dropbox credential, package, control catalogue, Redis or worker dependency.
+Repeated handoff of the same UUID returns the same acknowledgement.
+
+The staged `asc handoff-worker` drains a bounded batch from the local receipt
+table. It uses the existing package manifest format and raw frontmatter and
+slug validation. It reuses the existing execution claim and publishes a
+retained, digest-checked response into the client's Jobs partition. A run
+found in progress after interruption is flagged for reconciliation. The
+worker does not replay it automatically. Intake failures are retained in the
+local ledger first and mirrored to `asc:intake-failure:<UUID>` with a 30-day
+expiry when Redis is reachable. `asc client handoff-status UUID` reads the
+selected host's local receipt and safe diagnostics on demand.
+
+The client transport uses the restricted NUC courier to upload the package
+before sending the ID. It pins the selected server in the existing registry,
+validates the ID and server in the bounded reply, and reports receipt separately
+from processing. It makes no post-acknowledgement status request. Earlier
+selection and duplicate checks still use the current catalogue and submission
+inventory. The source enables the new client operation only for a registry
+entry with `handoff` set to `id-only.v1`. Server binding requires an enabled
+`id_handoff` policy and a fixed principal matching the client partition.
+
+Keep those bindings disabled until the selected servers have authenticated
+routes into the pipeline-only receipt command and a local scheduler for the
+drain. The pipeline account needs protected access to the runtime, ledger and
+provider dependencies. The source work here covers AutoScribe. Post and Publish
+still need their corresponding authenticated ID operations, compatibility
+handling for existing assignments, and use of the common resource resolver.
+The Workbench operator approval boundary and the client authoring and Git
+privileges also need separate bindings before production role activation.
+
+Staged source references are autoscribe-server `ae108297fd31841f8f82521862b232c2333154eb`,
+biznet-client-common `d1fda235b50780230d84aa2e82f7b309b3fd798a`, and
+autoscribe-client `f019ab0b80f0cce7b17c53d7ea1769b2bc01ea4a`. The server
+entry point and handoff modules loaded from the staging checkout. The
+client wheels installed and imported in disposable staging through the
+existing Python 3.13.18 interpreter. No job, acknowledgement, render or
+Dropbox write was run as a verification step.
+
 Rollback of the standalone courier is to stop
 `autoscribe-job-courier.service` and `autoscribe-job-courier.socket`. The
 existing client and server bindings do not use that socket. Rollback of later
