@@ -156,6 +156,15 @@ The production execution-server handoff needs the same separation. Its
 acknowledgement follows the durable local ID receipt, and any later credential
 or input failures belong to the selected server's background processing.
 
+The final NUC installation succeeded. The running courier used UID and GID
+997, both units reported active, and the socket remained disabled for boot.
+The installed Python archive and unit digests matched the bundle. Live access
+checks allowed the dedicated client on the socket, denied the agent on the
+socket, and allowed only the pipeline role to read the new mode-0400 credential.
+The installer reported the courier ready before checking credential access.
+No job, acceptance test or Dropbox write was run. The existing Workbench service
+and client submission paths still require integration with the dedicated roles.
+
 Rollback of the standalone courier is to stop
 `autoscribe-job-courier.service` and `autoscribe-job-courier.socket`. The
 existing client and server bindings do not use that socket. Rollback of later
