@@ -1,0 +1,98 @@
+#!/bin/sh
+# Stage the NUC courier and check the role boundary without posting jobs.
+set -eu
+
+if [ "$(/usr/bin/id -u)" != 0 ] || [ "$#" != 1 ]; then
+    printf '%s\n' 'Run as root with the absolute directory containing the courier bundle.' >&2
+    exit 2
+fi
+case "$1" in
+    /*) bundle=$1 ;;
+    *) exit 2 ;;
+esac
+
+for role in autoscribe-client autoscribe-agent autoscribe-pipeline; do
+    /usr/bin/id "$role"
+done
+/usr/bin/python3.13 -I -B -c 'import sys; assert sys.version_info[:2] == (3, 13)'
+[ -f /etc/autoscribe/rclone.conf ]
+[ ! -L /etc/autoscribe/rclone.conf ]
+[ "$(/usr/bin/stat -c '%a' /etc/autoscribe/rclone.conf)" = 600 ]
+
+staging=$(/usr/bin/mktemp -d /tmp/autoscribe-courier-install.XXXXXXXX)
+created=''
+started=no
+service_started=no
+cleanup() {
+    status=$?
+    trap - EXIT
+    if [ "$status" -ne 0 ]; then
+        if [ "$service_started" = yes ]; then
+            /usr/bin/systemctl stop autoscribe-job-courier.service || :
+        fi
+        if [ "$started" = yes ]; then
+            /usr/bin/systemctl stop autoscribe-job-courier.socket || :
+        fi
+        for path in $created; do
+            /usr/bin/rm -f "$path"
+        done
+        /usr/bin/systemctl daemon-reload || :
+    fi
+    /usr/bin/rm -rf "$staging"
+    exit "$status"
+}
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
+
+for name in autoscribe-job-courier.pyz autoscribe-job-courier.socket autoscribe-job-courier.service SHA256SUMS; do
+    /usr/bin/install -m 0644 "$bundle/$name" "$staging/$name"
+done
+(
+    cd "$staging"
+    /usr/bin/sha256sum --strict --check SHA256SUMS
+)
+/usr/bin/python3.13 -I -B "$staging/autoscribe-job-courier.pyz" --help >/dev/null
+/usr/bin/systemd-analyze verify "$staging/autoscribe-job-courier.service" "$staging/autoscribe-job-courier.socket"
+
+install_file() {
+    name=$1
+    destination=$2/$name
+    if [ -L "$destination" ]; then
+        printf '%s\n' "Existing symlink requires administrator review: $destination" >&2
+        return 1
+    fi
+    if [ -e "$destination" ]; then
+        /usr/bin/cmp "$staging/$name" "$destination"
+    else
+        created="$destination $created"
+        /usr/bin/install -m 0644 "$staging/$name" "$destination"
+    fi
+}
+
+install_file autoscribe-job-courier.pyz /usr/local/lib
+install_file autoscribe-job-courier.service /etc/systemd/system
+install_file autoscribe-job-courier.socket /etc/systemd/system
+/usr/bin/systemctl daemon-reload
+if ! /usr/bin/systemctl is-active --quiet autoscribe-job-courier.socket; then
+    started=yes
+    /usr/bin/systemctl start autoscribe-job-courier.socket
+fi
+
+socket=/run/autoscribe/job-courier.sock
+[ -S "$socket" ]
+[ "$(/usr/bin/stat -c '%U:%G:%a' "$socket")" = 'root:autoscribe-client:660' ]
+/usr/sbin/runuser -u autoscribe-client -- /usr/bin/env -i /usr/bin/test -w "$socket"
+if /usr/sbin/runuser -u autoscribe-agent -- /usr/bin/env -i /usr/bin/test -w "$socket"; then
+    printf '%s\n' 'Unexpected Workbench agent access to the courier socket.' >&2
+    exit 1
+fi
+/usr/bin/systemctl is-active autoscribe-job-courier.socket
+/usr/bin/stat -c '%n %U:%G:%a' "$socket"
+printf '%s\n' 'Client socket access allowed. Workbench agent socket access denied.'
+if ! /usr/bin/systemctl is-active --quiet autoscribe-job-courier.service; then
+    service_started=yes
+    /usr/bin/systemctl start autoscribe-job-courier.service
+fi
+/usr/bin/systemctl is-active autoscribe-job-courier.service
+[ "$(/usr/bin/systemctl show --property=User --value autoscribe-job-courier.service)" = autoscribe-pipeline ]
+printf '%s\n' 'Courier started with the dedicated pipeline credential and identity.'

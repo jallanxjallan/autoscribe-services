@@ -1,0 +1,12 @@
+[Unit]
+Description=Scoped AutoScribe client job storage socket
+
+[Socket]
+ListenStream=/run/autoscribe/job-courier.sock
+SocketUser=root
+SocketGroup=autoscribe-client
+SocketMode=0660
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

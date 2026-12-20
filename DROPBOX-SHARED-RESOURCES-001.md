@@ -103,3 +103,49 @@ The NUC launcher changes were limited to executable symlink targets. The old sam
 - Built the Common wheel from commit `3433be8662b135cd941e17dba185af59385dfac3` with Python 3.13.18, setuptools 82.0.0 and the commit timestamp as `SOURCE_DATE_EPOCH`. Wheel SHA-256 was `2a5711f9a881cf8db0da51780ee9d1ccfd5bed2fe2cff3e0c4e23d6978d36e83`. Installed it into a disposable staging directory using the existing interpreter and confirmed both resource modules loaded from the staged package. Production service release bindings did not use the staged package.
 - Inspected effective Workbench identities, local credential read privileges, synced Dropbox tree traversal, and Dropbox metadata access through the installed configurations on NUC and Biznet. The existing access model fails the required co-located role separation. Provisioning distinct credentials and proving their effective privileges remain prerequisites for using the new roots.
 - Verification was limited to installation and access at the owner's request. No submissions, template renders, Dropbox writes, simulated failures, acceptance tests or production cutover were performed.
+
+## Role isolation continuation
+
+| Host | Dedicated role | Observed UID | Verified privileges |
+| --- | --- | --- | --- |
+| NUC | `autoscribe-client` | 999 | No direct read or write access to the existing Dropbox credential files. No read, write or traverse access to the existing sync root. |
+| NUC | `autoscribe-agent` | 998 | Same direct and sync-path restrictions as the client. |
+| NUC | `autoscribe-pipeline` | 997 | No direct access to the operator Dropbox files. A transient systemd credential allowed an authenticated metadata read of `/Data/Operations`. |
+| Biznet | `autoscribe-agent` | 997 | No direct read or write access to the operator credential files. No local Dropbox sync path exists at the inspected location. |
+| Biznet | `autoscribe-pipeline` | 996 | No direct access to the operator credential files. A transient systemd credential allowed an authenticated metadata read of `/Data/Operations`. |
+
+The NUC operator authenticated in a terminal and executed the same provisioning
+and verification scripts used for the Biznet candidate roles. Both candidates
+returned Dropbox HTTP 409 for metadata on the proposed roots. This does not
+establish the final cross-tree privileges, since those roots and their live scoped
+operations are pending. The NUC's existing operator and server rclone files carry
+the same access token. The existing Workbench service on each host executes as
+`jeremy`. The Python launchers still run under whichever OS user invokes them.
+
+Permanently route the Workbench specialist calls through narrowly scoped
+operations before changing its service identity. Website and Publishing Manager
+currently launch their production helpers from the same process that handles
+operator approvals. Their approval handlers check UID 1000. Plan Manager also
+uses the operator's user systemd session for privileged work. Moving the whole
+service to `autoscribe-agent` would break current approvals and launcher bindings.
+Keep approval authentication in the trusted operator or pipeline path while the
+agent runs with its dedicated UID. Leave the existing writer restrictions in force.
+
+The job courier stages the client storage boundary under `autoscribe-pipeline`.
+Its Unix socket is restricted to the client account and the service compares the
+peer UID against that account independently. The client can post a single
+immutable package or fetch a result under the configured client partition. No
+route exposes approvals, receipts, arbitrary paths or Resources. The service
+checks its systemd credential before starting.
+
+Courier source commit is `53d5b355fe64830f591ba35887aa3d9c12cd604b` in
+biznet-common. The NUC installer stages the checked Python archive and systemd
+units, checks the socket permissions and starts only the courier. It does not
+enable the socket across boot, migrate an existing application route or create
+a Dropbox root. Archive SHA-256 is
+`8f64a6ff51c4465816a99b58a036d0911e2f107e240444f67db5c553c734420e`.
+
+Rollback of the standalone courier is to stop
+`autoscribe-job-courier.service` and `autoscribe-job-courier.socket`. The
+existing client and server bindings do not use that socket. Rollback of later
+production routing must reconcile the original and new intake stores first.
