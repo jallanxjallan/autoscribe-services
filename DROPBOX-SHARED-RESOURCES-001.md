@@ -209,6 +209,45 @@ client wheels installed and imported in disposable staging through the
 existing Python 3.13.18 interpreter. No job, acknowledgement, render or
 Dropbox write was run as a verification step.
 
+## Owner-only roots
+
+The owner authorized two private folders in the personal Dropbox namespace.
+The path mapping in earlier sections was proposed and is superseded by this
+table. Dropbox metadata through the Biznet pipeline credential confirmed both
+paths are readable, with neither direct nor inherited folder sharing. The
+Dropbox connector listed zero direct shared links for each folder.
+
+| Dropbox path | File ID | Binding |
+| --- | --- | --- |
+| `/Resources` | `id:uBS0zO-mMQUAAAAAAAvl9w` | Owner-only Working, Revisions and Activation root |
+| `/Jobs` | `id:uBS0zO-mMQUAAAAAAAvl-A` | Owner-only shared job tree accessed via the trusted pipeline |
+| `/Data` | `id:uBS0zO-mMQUAAAAAAAvciQ` | Legacy records and project-specific folders |
+
+The native Dropbox API reports that `/Data` has no direct or inherited folder
+sharing. The connector listed zero direct links on `/Data`. No grant on
+`/Data` needed removal. Existing project-level grants were preserved.
+
+Common commit `5af6d0369ce5f58738396322709e0ca1f5228946` contains the confirmed
+paths. The NUC operator installed the new courier and both the service and socket
+reported active. Its installed Python archive digest is
+`35ceb5bb2cefe79901103053a7033403bf6999bd6c00366b7e3f62f2dac4d568`.
+Credential access and installation were checked without submitting a job. The
+existing application submission commands still require migration to the courier.
+
+The pipeline seeded `/Resources/Working/Publishing` with 46 files from
+the pinned publishing revision `a60dc82532127cc1dfa7db0a920ce49d75bc424b`.
+These are the manifest-listed YAML, JSON, TOML, Markdown and Typst files in
+the Common, Online, Print and config families. Executable Python, other files
+outside those families and the prior operational manifests were excluded.
+Each copied file passed its source hash check and Dropbox read-back. All 46
+files were created without replacing any working files. The pipeline also
+created `/Resources/Working/Workbench/instructions.md` from the identical
+installed copies on both hosts, with SHA-256
+`31dffe7a92026ac6802838ab05e98d75ba6faaf3b76c9c58d1a320e5d47e016b`.
+No active revision was published. Complete the other resource families,
+resolve divergent effective copies and connect the full validator before
+promoting an active revision.
+
 Rollback of the standalone courier is to stop
 `autoscribe-job-courier.service` and `autoscribe-job-courier.socket`. The
 existing client and server bindings do not use that socket. Rollback of later
