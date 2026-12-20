@@ -28,6 +28,10 @@ PYTHON = ROOT/'.venv/bin/python'
 sys.dont_write_bytecode = True
 ACTIVATE = False
 NATIVE = ('srv-output', 'srv-writeback', 'srv-control-ingest', 'srv-plan-select')
+CLIENT_COMMANDS = (
+    'commands', 'dispatch', 'execution-server', 'plans', 'post', 'publish',
+    'repost', 'retrieve', 'status-biznet', 'train', 'biznet-workbench',
+)
 
 
 def run(*args, **kwargs):
@@ -112,11 +116,15 @@ def bootstrap(args):
     if base_python.is_relative_to('/home/jeremy') or PYTHON.resolve(strict=True).is_relative_to('/home/jeremy'):
         raise ValueError('Server Python must resolve outside /home/jeremy')
     if args.client_python:
-        if not args.client_python.is_absolute():
-            raise ValueError('Client interpreter path must be absolute')
-        client_prefix = Path(run(args.client_python, '-c', 'import sys; print(sys.prefix)')).resolve(strict=True)
-        if client_prefix == server_environment.resolve() or not (client_prefix/'pyvenv.cfg').is_file():
-            raise ValueError('Client dependencies require an independent Python environment')
+        client_environment = Path.home()/'Python3.13Env'
+        if args.client_python != client_environment/'bin/python':
+            raise ValueError('Use the existing client interpreter at '+str(client_environment/'bin/python'))
+        version, prefix, base_prefix = json.loads(run(args.client_python, '-c',
+            'import json, sys; print(json.dumps([sys.version_info[:2], sys.prefix, sys.base_prefix]))'))
+        if (version != [3, 13] or prefix == base_prefix
+                or Path(prefix).resolve() != client_environment.resolve()
+                or not (client_environment/'pyvenv.cfg').is_file()):
+            raise ValueError('Client interpreter must use the existing Python 3.13 virtual environment')
     credentials_file = args.credentials_file or Path('/etc/autoscribe/credentials.env')
     if not credentials_file.is_absolute() or any(ord(char) < 32 for char in str(credentials_file)):
         raise ValueError('Credential environment file path must be absolute and contain no control characters')
@@ -336,10 +344,23 @@ def bootstrap(args):
             source_commit=refs[name],source_dirty=False,version=version,
             implementation='python',build_provenance='generated from committed source archive')
         write(provenance,metadata)
-        run(args.client_python,'-m','pip','install','--no-deps',client)
+        run(args.client_python,'-m','pip','install',client)
         clients[name]=dict(commit=refs[name],version=version,artifact_files=files(client))
     if args.client_python:
-        point(Path.home()/'.local/bin/execution-server', args.client_python.parent/'execution-server')
+        client_links = Path.home()/'.local/bin'
+        for name in CLIENT_COMMANDS:
+            target = args.client_python.parent/name
+            with target.open('rb') as stream:
+                shebang = stream.readline().decode().split()
+            if not shebang or shebang[0] != '#!'+str(args.client_python) or not os.access(target, os.X_OK):
+                raise ValueError('Client entry point has the wrong interpreter or mode: '+str(target))
+            link = client_links/name
+            if link.is_file() and not link.is_symlink():
+                with link.open('rb') as stream:
+                    current = stream.readline().decode().split()
+                if current and current[0] == shebang[0] and os.access(link, os.X_OK):
+                    continue
+            point(link, target)
     servers=config_dir/'servers.json'
     if not servers.exists():
         write(servers,dict(schema='autoscribe.servers.v1',selected=args.server_id,legacy_job_server='biznet',
@@ -366,7 +387,7 @@ if __name__ == '__main__':
     parser.add_argument('--activate', action='store_true', help='Activate new selections only after checking existing jobs are quiescent')
     parser.add_argument('--sources', type=Path, required=True)
     parser.add_argument('--credentials-file', type=Path, help='Pre-provisioned Workbench credential environment file')
-    parser.add_argument('--client-python', type=Path, help='Interpreter in an independent client environment')
+    parser.add_argument('--client-python', type=Path, help='Existing Python3.13Env/bin/python for client installation')
     parser.add_argument('--cargo', type=Path, required=True)
     parser.add_argument('--build-root', type=Path, required=True)
     parser.add_argument('--server-id', required=True)

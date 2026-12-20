@@ -31,10 +31,14 @@ Run with explicit absolute source, cargo and build paths:
 
 The bootstrap requires clean pushed source, compiles retained native components,
 exports exact source releases, compiles Post, installs pinned Node dependencies,
-installs configuration/fonts, builds the Workbench descriptor and installs clients
-from committed archives. `/opt/autoscribe/.venv` aliases the existing Python
-environment; it is not an additional environment. Runtime manifests record exact
-sources and generated artifacts. Existing non-symlink selections and conflicting
+installs configuration/fonts and builds the Workbench descriptor. To also install
+clients from committed archives, pass
+`--client-python /home/jeremy/Python3.13Env/bin/python`. The bootstrap verifies
+that the interpreter is the existing Python 3.13 virtual environment, installs
+client dependencies there and binds managed public launchers to its executables.
+Server processes use the provisioned interpreter under `/opt/autoscribe/.venv`.
+Runtime manifests record exact sources and generated artifacts. Existing
+non-symlink selections and conflicting
 releases are preserved for explicit reconciliation. A partially completed fresh
 bootstrap may need targeted reconciliation rather than a blind rerun.
 
