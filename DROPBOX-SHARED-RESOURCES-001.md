@@ -136,20 +136,25 @@ Its Unix socket is restricted to the client account and the service compares the
 peer UID against that account independently. The client can post a single
 immutable package or fetch a result under the configured client partition. No
 route exposes approvals, receipts, arbitrary paths or Resources. The service
-checks its systemd credential before starting.
+reports ready when it has the socket. Credential reads occur during storage
+operations. Upload and result-read failures are logged on the courier host.
 
-Courier source commit is `23f7bfdac3283ca7e4159bfaf0be30e80982259d` in
+Courier source commit is `cc81a17dac864ec6caec91145468e5a54cb8890b` in
 biznet-common. The NUC installer stages the checked Python archive and systemd
-units, checks the socket permissions and starts only the courier. It does not
+units, checks the socket permissions and starts only the courier. Once the
+courier is ready, the installer provisions a pipeline-only credential at
+`/etc/autoscribe-job-courier.conf` and checks its local access separately. It does not
 enable the socket across boot, migrate an existing application route or create
 a Dropbox root. Archive SHA-256 is
-`df3da7ff38f87f70549d19b5f55b478de38fd8e429b0091232f25529579cf82b`.
+`32168000f9fd099c21a3b33bd3967b1676cd2df3d5daa71c58c1ca71246ea38d`.
 
 The first NUC installation verified socket ownership and role access before
 rolling back on a credential startup failure. The NUC's systemd 249 sets up
 credentials for the main service command, after running start-pre commands. The
-updated service reads the actual credential directory in the main process and
-signals readiness after validating the credential and inherited listener.
+current service separates readiness from credential loading altogether.
+The production execution-server handoff needs the same separation. Its
+acknowledgement follows the durable local ID receipt, and any later credential
+or input failures belong to the selected server's background processing.
 
 Rollback of the standalone courier is to stop
 `autoscribe-job-courier.service` and `autoscribe-job-courier.socket`. The

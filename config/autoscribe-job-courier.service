@@ -12,7 +12,7 @@ User=autoscribe-pipeline
 Group=autoscribe-pipeline
 Sockets=autoscribe-job-courier.socket
 ExecStart=/usr/bin/python3.13 -I -B /usr/local/lib/autoscribe-job-courier.pyz --principal nuc
-LoadCredential=dropbox:/etc/autoscribe/rclone.conf
+Environment=RCLONE_CONFIG=/etc/autoscribe-job-courier.conf
 Environment=SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
 UMask=0077
 NoNewPrivileges=yes

@@ -15,9 +15,6 @@ for role in autoscribe-client autoscribe-agent autoscribe-pipeline; do
     /usr/bin/id "$role"
 done
 /usr/bin/python3.13 -I -B -c 'import sys; assert sys.version_info[:2] == (3, 13)'
-[ -f /etc/autoscribe/rclone.conf ]
-[ ! -L /etc/autoscribe/rclone.conf ]
-[ "$(/usr/bin/stat -c '%a' /etc/autoscribe/rclone.conf)" = 600 ]
 
 staging=$(/usr/bin/mktemp -d /tmp/autoscribe-courier-install.XXXXXXXX)
 created=''
@@ -95,4 +92,28 @@ if ! /usr/bin/systemctl is-active --quiet autoscribe-job-courier.service; then
 fi
 /usr/bin/systemctl is-active autoscribe-job-courier.service
 [ "$(/usr/bin/systemctl show --property=User --value autoscribe-job-courier.service)" = autoscribe-pipeline ]
-printf '%s\n' 'Courier started with the dedicated pipeline credential and identity.'
+printf '%s\n' 'Courier ready under the dedicated pipeline identity.'
+
+# The installer inspects storage privileges separately from service startup.
+source=/etc/autoscribe/rclone.conf
+credential=/etc/autoscribe-job-courier.conf
+[ -f "$source" ]
+[ ! -L "$source" ]
+[ "$(/usr/bin/stat -c '%a' "$source")" = 600 ]
+[ ! -L "$credential" ]
+if [ -e "$credential" ]; then
+    /usr/bin/cmp -s "$source" "$credential"
+else
+    created="$credential $created"
+    /usr/bin/install -o autoscribe-pipeline -g autoscribe-pipeline -m 0400 "$source" "$credential"
+fi
+[ "$(/usr/bin/stat -c '%U:%G:%a' "$credential")" = 'autoscribe-pipeline:autoscribe-pipeline:400' ]
+/usr/sbin/runuser -u autoscribe-pipeline -- /usr/bin/env -i RCLONE_CONFIG="$credential" \
+    /usr/bin/python3.13 -I -B /usr/local/lib/autoscribe-job-courier.pyz --principal nuc --check-installation
+for role in autoscribe-client autoscribe-agent; do
+    if /usr/sbin/runuser -u "$role" -- /usr/bin/env -i /usr/bin/test -r "$credential"; then
+        printf '%s\n' "Unexpected $role access to the courier credential." >&2
+        exit 1
+    fi
+done
+printf '%s\n' 'Courier credential readable by the pipeline and denied to client and agent.'
