@@ -34,6 +34,9 @@ export async function reserve(env, actor, request) {
     new Set(request.slugs).size === request.slugs.length, "invalid_reservation");
   const {project_id, origin_id, source_commit_sha, plan, slugs, submission_key, package_sha256} = request;
   authorize(actor, "reserve", {project: project_id, origin: origin_id});
+  const registered = await env.DB.prepare("SELECT 1 AS present FROM dispatch_catalogue WHERE project=? AND slug=?")
+    .bind(project_id,plan).first();
+  check(registered,"plan_not_authorized",403);
   check(submission_key === await sha256(encode.encode(canonical({project_id, source_commit_sha, plan, slugs}))),
     "submission_key_mismatch");
   const id = crypto.randomUUID();
@@ -64,7 +67,7 @@ export async function assign(env, actor, id, server) {
   check(row, "assignment_conflict", 409);
 }
 
-function configuredServer(env, server) {
+export function configuredServer(env, server) {
   try {
     const value = JSON.parse(env.AUTOSCRIBE_SERVER_IDS);
     return Array.isArray(value) && value.includes(server);
@@ -158,27 +161,45 @@ export async function housekeeping(env, actor, project) {
   const result = await env.DB.prepare(`DELETE FROM jobs WHERE id IN (SELECT j.id FROM jobs j
     WHERE j.project=? AND j.disposition_at<=? AND NOT EXISTS (SELECT 1 FROM responses r WHERE r.job_id=j.id
       AND r.pending_removed_at IS NULL) ORDER BY j.disposition_at,j.id LIMIT 25)`).bind(project, cutoff).run();
+  const cursorCutoff = new Date(Date.now() - 6*60*1000).toISOString();
+  await env.DB.prepare(`DELETE FROM public_job_identity WHERE id IN (
+    SELECT v.job_id FROM public_job_version v JOIN public_job_identity i ON i.id=v.job_id
+    WHERE i.project=? AND v.deleted_at<=? ORDER BY v.deleted_at LIMIT 25)`).bind(project,cursorCutoff).run();
   return result.meta.changes;
 }
 
-// A future list handler must authorize every project and origin before looking
-// up rows and paginate with a consistent snapshot. This single-ID helper
-// deliberately never emits the assigned server, runtime ID, or R2 keys.
-export async function jobOutcome(env, actor, operation, project, origin, id) {
-  check(["status","discover"].includes(operation) && valid(ID,project) && valid(ID,origin) && valid(UUID,id),
-    "invalid_lookup");
-  authorize(actor,operation,{project,origin});
-  const result = await env.DB.prepare(`SELECT j.*,r.response_id,r.response_sha256 FROM jobs j
-    LEFT JOIN responses r ON r.job_id=j.id WHERE j.id=? AND j.project=? AND j.origin=?`).bind(id,project,origin).first();
-  const row = {type:"job",job_id:id,project_id:project,origin_id:origin,state:"unknown"};
-  if (!result) return row;
-  row.manifest = manifest(result);
-  row.package_sha256 = result.package_sha256;
-  row.state = result.disposition === "abandoned" || result.disposition === "discarded" ? "empty" : result.stage;
-  row.delivery = result.disposition === "delivered" ? "acknowledged" : "outstanding";
-  if (result.failure_code) row.error = result.failure_code;
-  if (result.response_id && result.disposition !== "discarded") {
-    row.response = {response_id:result.response_id,response_sha256:result.response_sha256};
-  }
-  return row;
+export async function claimUpload(env, actor, id, firstFrame) {
+  const job = await jobFor(env,actor,"submit",id);
+  check(canonical(firstFrame) === canonical({type:"manifest",job_id:id,origin_id:job.origin,
+    manifest:manifest(job),package_sha256:job.package_sha256}),"input_manifest_mismatch");
+  const claim = crypto.randomUUID();
+  const result = await env.DB.prepare(`UPDATE jobs SET upload_claim=?,stage='incomplete' WHERE id=?
+    AND stage='handshake' AND upload_claim IS NULL AND disposition IS NULL AND next_input=0 RETURNING id`)
+    .bind(claim,id).first();
+  check(result,"upload_already_claimed",409);
+  return {...job, upload_claim:claim};
+}
+
+export async function uploadIssue(env, job, code) {
+  await env.DB.prepare(`UPDATE jobs SET upload_issue=? WHERE id=? AND upload_claim=? AND stage='incomplete'
+    AND disposition IS NULL AND upload_issue IS NULL RETURNING id`).bind(code,job.id,job.upload_claim).first();
+}
+
+export async function sealUpload(env, job, count, server) {
+  const result = await env.DB.prepare(`UPDATE jobs SET stage='queued',assigned_server=? WHERE id=?
+    AND stage='incomplete' AND disposition IS NULL AND upload_claim=? AND next_input=? AND
+    upload_issue IS NULL AND assigned_server IS NULL RETURNING id`).bind(server,job.id,job.upload_claim,count).first();
+  check(result,"input_release_conflict",409);
+}
+
+export async function claimNotification(env, job, server) {
+  return env.DB.prepare(`INSERT INTO notifications(job_id,server)
+    SELECT id,assigned_server FROM jobs WHERE id=? AND assigned_server=? AND stage='queued' AND disposition IS NULL
+    ON CONFLICT(job_id) DO NOTHING RETURNING job_id`).bind(job.id,server).first();
+}
+
+export async function finishNotification(env, job, server, outcome, status) {
+  const result = await env.DB.prepare(`UPDATE notifications SET outcome=?,http_status=?,finished_at=${nowSQL}
+    WHERE job_id=? AND server=? AND finished_at IS NULL RETURNING job_id`).bind(outcome,status,job.id,server).first();
+  check(result,"notification_state_conflict",409);
 }

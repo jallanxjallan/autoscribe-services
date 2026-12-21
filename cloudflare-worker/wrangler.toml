@@ -4,6 +4,9 @@ compatibility_date = "2026-12-01"
 workers_dev = false
 preview_urls = false
 
+[vars]
+AUTOSCRIBE_DISPATCH_ENABLED = "false"
+
 [observability]
 enabled = false
 
@@ -21,6 +24,9 @@ bucket_name = "<DEV_PRIVATE_STANDARD_BUCKET>"
 name = "autoscribe-worker"
 workers_dev = false
 preview_urls = false
+
+[env.production.vars]
+AUTOSCRIBE_DISPATCH_ENABLED = "false"
 
 [env.production.observability]
 enabled = false

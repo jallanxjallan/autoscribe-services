@@ -1,5 +1,8 @@
 # AutoScribe Cloudflare Worker infrastructure candidate
 
+This page records the 001 baseline. See [WORKER-002](WORKER-002.md) for
+the current local ingestion candidate, updated counts and release blockers.
+
 CLOUDFLARE-WORKER-001, revision 1. Source owner for this review is the registered
 `autoscribe-services` repository, baseline `8c8e1f217c1e766037e0936744e6aa11b59806e0`.
 There is no separately registered Worker repository. This candidate does not

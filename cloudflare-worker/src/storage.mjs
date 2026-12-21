@@ -9,7 +9,7 @@ export function objectMatches(object, size, digest) {
   return object && object.size === size && object.checksums?.sha256 && hex(object.checksums.sha256) === digest;
 }
 
-async function createObject(env, key, data, size, checksum) {
+async function createObject(env, key, data, size, checksum, verifyWithHead = true) {
   const stored = await env.EVIDENCE.put(key, data, {
     onlyIf: new Headers({"If-None-Match": "*"}),
     storageClass: "Standard",
@@ -17,94 +17,108 @@ async function createObject(env, key, data, size, checksum) {
     httpMetadata: {contentType: MIME, cacheControl: "no-store"},
   });
   check(stored, "object_already_exists_manual_review", 409);
-  const verified = await env.EVIDENCE.head(key);
-  check(objectMatches(verified, size, checksum), "object_verification_failed", 503);
+  const verified = verifyWithHead ? await env.EVIDENCE.head(key) : stored;
+  check(verified?.key === key && objectMatches(verified, size, checksum), "object_verification_failed", 503);
   const uploaded = verified.uploaded.toISOString();
   return {uploaded, expires: new Date(verified.uploaded.getTime() + FORENSIC_MS).toISOString()};
 }
 
-export async function storeInputRecord(env, actor, id, ordinal, bytes) {
-  const job = await jobFor(env, actor, "submit", id);
-  check(job.disposition === null && ["handshake","incomplete"].includes(job.stage) &&
-    ordinal === job.next_input, "input_state_conflict", 409);
-  const value = parseFrame(bytes);
-  check(job.input_bytes + bytes.length <= TRANSFER, "input_exceeds_transfer_limit", 413);
-  const expected = manifest(job);
+// Only the authenticated, exclusively claimed HTTP handler owns this context.
+export function uploadContext(job) {
+  return {job, expected:manifest(job), ordinal:0, total:0, pending:[], bookends:new Map()};
+}
+
+const METADATA_BATCH = 16;
+export async function flushInput(env, input) {
+  if (!input.pending.length) return;
+  const {job} = input;
+  const statements = input.pending.map(row => env.DB.prepare(`INSERT INTO input_records(job_id,ordinal,kind,slug,
+    object_key,object_bytes,object_sha256,body_bytes,body_sha256,stored_at,expires_at)
+    SELECT id,?,?,?,?,?,?,?,?,?,? FROM jobs WHERE id=? AND upload_claim=? AND stage='incomplete'
+    AND disposition IS NULL AND upload_issue IS NULL RETURNING ordinal`).bind(...row,job.id,job.upload_claim));
+  const results = await env.DB.batch(statements);
+  check(results.length === statements.length && results.every((r,i) =>
+    r.success && r.results.length === 1 && r.results[0].ordinal === input.pending[i][0]),
+    "input_state_conflict",409);
+  input.pending.length = 0;
+}
+
+export async function storeInputRecord(env, input, {bytes,value}) {
+  const {job,expected,ordinal} = input;
   const count = expected.files.length;
+  check(input.total + bytes.length <= TRANSFER,"input_exceeds_transfer_limit",413);
   let slug = null, bodyBytes = null, bodyDigest = null;
   if (ordinal === 0) {
-    check(canonical(value) === canonical({type:"manifest", job_id:id, origin_id:job.origin,
-      manifest:expected, package_sha256:job.package_sha256}), "input_manifest_mismatch");
+    check(canonical(value) === canonical({type:"manifest",job_id:job.id,origin_id:job.origin,
+      manifest:expected, package_sha256:job.package_sha256}),"input_manifest_mismatch");
   } else if (ordinal <= count) {
-    slug = expected.files[ordinal - 1].slug;
-    check(fields(value, ["type","slug","body","bytes","body_sha256"]) && value.type === "body" &&
-      value.slug === slug && typeof value.body === "string" && value.body.isWellFormed(), "input_body_mismatch");
+    slug = expected.files[ordinal-1].slug;
+    check(fields(value,["type","slug","body","bytes","body_sha256"]) && value.type === "body" &&
+      value.slug === slug && typeof value.body === "string" && value.body.isWellFormed(),"input_body_mismatch");
     const decoded = encode.encode(value.body);
     bodyBytes = decoded.length;
     bodyDigest = await sha256(decoded);
-    check(value.bytes === bodyBytes && value.body_sha256 === bodyDigest, "input_digest_mismatch");
+    check(value.bytes === bodyBytes && value.body_sha256 === bodyDigest,"input_digest_mismatch");
   } else {
-    check(ordinal === count + 1 && canonical(value) === canonical({type:"transfer_end", job_id:id,
-      count, package_sha256:job.package_sha256}), "input_end_mismatch");
+    check(ordinal === count+1 && value.type === "transfer_end","extra_or_invalid_input_record");
+    check(canonical(value) === canonical({type:"transfer_end",job_id:job.id,
+      count,package_sha256:job.package_sha256}),"input_end_mismatch");
   }
-  const key = inputKey(id, ordinal);
+  const key = inputKey(job.id,ordinal);
   const checksum = await sha256(bytes);
-  const times = await createObject(env, key, bytes, bytes.length, checksum);
-  // Trigger checks ordinal, exact slot and state again and publishes the event.
-  await env.DB.prepare(`INSERT INTO input_records(job_id,ordinal,kind,slug,object_key,object_bytes,object_sha256,
-      body_bytes,body_sha256,stored_at,expires_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)`)
-    .bind(id,ordinal,value.type,slug,key,bytes.length,checksum,bodyBytes,bodyDigest,times.uploaded,times.expires).run();
+  // The conditional PUT verifies the supplied SHA-256 and returns the object's
+  // identity and stored checksum. A second HEAD would check identical facts.
+  const times = await createObject(env,key,bytes,bytes.length,checksum,false);
+  input.pending.push([ordinal,value.type,slug,key,bytes.length,checksum,bodyBytes,bodyDigest,times.uploaded,times.expires]);
+  if (value.type !== "body") input.bookends.set(ordinal,checksum);
+  input.ordinal++;
+  input.total += bytes.length;
+  if (input.pending.length === METADATA_BATCH) await flushInput(env,input);
 }
 
-export async function finishInput(env, actor, id, streamEnded) {
-  // The HTTP reader in WORKER-002 must read through EOF, rejecting any
-  // records beyond the end frame, before it may request release.
-  check(streamEnded === true, "input_stream_not_complete", 409);
-  const job = await jobFor(env, actor, "submit", id);
-  const expected = manifest(job);
-  check(job.stage === "incomplete" && job.disposition === null &&
-    job.next_input === expected.files.length + 2, "input_incomplete", 409);
-  const {results} = await env.DB.prepare("SELECT * FROM input_records WHERE job_id=? ORDER BY slug COLLATE BINARY")
-    .bind(id).all();
-  check(results.length === job.next_input &&
-    results.filter(row => row.kind === "manifest" && row.ordinal === 0).length === 1 &&
-    results.filter(row => row.kind === "transfer_end" && row.ordinal === expected.files.length + 1).length === 1,
-    "input_index_incomplete", 409);
+export async function finishInput(env, input) {
+  const {job,expected} = input;
+  check(input.ordinal === expected.files.length+2,"input_incomplete",409);
+  await flushInput(env,input);
+  const {results} = await env.DB.prepare(`SELECT i.* FROM input_records i JOIN jobs j ON j.id=i.job_id
+    WHERE i.job_id=? AND j.upload_claim=? AND j.stage='incomplete' AND j.disposition IS NULL
+    AND j.upload_issue IS NULL ORDER BY i.slug COLLATE BINARY`).bind(job.id,job.upload_claim).all();
+  const slots = new Set(results.map(row => row.ordinal));
+  check(results.length === input.ordinal && slots.size === input.ordinal &&
+    results.reduce((sum,row) => sum+row.object_bytes,0) === input.total,"input_index_incomplete",409);
   const hash = new crypto.DigestStream("SHA-256");
   const writer = hash.getWriter();
-  const digestResult = hash.digest.then(bytes => hex(bytes), () => null);
+  const digestResult = hash.digest.then(hex,() => null);
   try {
     await writer.write(encode.encode('{"bodies":{'));
     let comma = "";
     for (const row of results) {
-      check(row.object_key === inputKey(id, row.ordinal), "input_reference_mismatch", 409);
-      if (row.kind !== "body") {
-        const object = await env.EVIDENCE.head(row.object_key);
-        check(objectMatches(object, row.object_bytes, row.object_sha256), "input_evidence_unavailable", 503);
+      check(Number.isSafeInteger(row.ordinal) && row.ordinal >= 0 && row.ordinal < input.ordinal &&
+        row.object_key === inputKey(job.id,row.ordinal),"input_reference_mismatch",409);
+      if (row.ordinal === 0 || row.ordinal === input.ordinal-1) {
+        check(row.kind === (row.ordinal === 0 ? "manifest" : "transfer_end") &&
+          row.object_sha256 === input.bookends.get(row.ordinal),"input_bookend_mismatch",409);
         continue;
       }
-      const file = expected.files[row.ordinal - 1];
-      check(file?.slug === row.slug, "input_index_mismatch", 409);
+      const file = expected.files[row.ordinal-1];
+      check(row.kind === "body" && file.slug === row.slug,"input_index_mismatch",409);
       const object = await env.EVIDENCE.get(row.object_key);
-      check(objectMatches(object, row.object_bytes, row.object_sha256), "input_evidence_unavailable", 503);
+      check(objectMatches(object,row.object_bytes,row.object_sha256),"input_evidence_unavailable",503);
       const bytes = new Uint8Array(await object.arrayBuffer());
-      check(await sha256(bytes) === row.object_sha256, "input_evidence_corrupt", 503);
+      check(await sha256(bytes) === row.object_sha256,"input_evidence_corrupt",503);
       const value = parseFrame(bytes);
-      check(value.slug === row.slug && value.bytes === row.body_bytes && value.body_sha256 === row.body_sha256,
-        "input_index_mismatch", 409);
-      await writer.write(encode.encode(comma + canonical(file.body) + ":" + canonical(value.body)));
+      check(value.type === "body" && value.slug === row.slug && value.bytes === row.body_bytes &&
+        value.body_sha256 === row.body_sha256,"input_index_mismatch",409);
+      await writer.write(encode.encode(comma+canonical(file.body)+":"+canonical(value.body)));
       comma = ",";
     }
-    await writer.write(encode.encode('},"manifest":' + canonical(expected) + "}"));
+    await writer.write(encode.encode('},"manifest":'+canonical(expected)+"}"));
     await writer.close();
   } catch (error) {
     await writer.abort().catch(() => {});
     throw error;
   }
-  check(await digestResult === job.package_sha256, "package_digest_mismatch", 409);
-  const row = await env.DB.prepare(`UPDATE jobs SET stage='queued' WHERE id=? AND stage='incomplete'
-    AND disposition IS NULL AND next_input=? RETURNING id`).bind(id, expected.files.length + 2).first();
-  check(row, "input_release_conflict", 409);
+  check(await digestResult === job.package_sha256,"package_digest_mismatch",409);
 }
 
 export async function readInput(env, actor, id, ordinal, operation = "input_read") {

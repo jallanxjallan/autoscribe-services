@@ -1,19 +1,42 @@
 import {authenticate} from "./auth.mjs";
-import {check, control, Fault, fields, ID, MIME, reply, UUID, valid} from "./protocol.mjs";
+import {check, clientControl, control, Fault, fields, ID, MIME, reply, UUID, valid} from "./protocol.mjs";
+import {lookup, plans, snapshot} from "./discovery.mjs";
+import {ingest} from "./ingestion.mjs";
 import {inspect, listObjects, offset} from "./operator.mjs";
-import {assign, closeStale, discard, housekeeping} from "./register.mjs";
+import {assign, closeStale, discard, housekeeping, reserve} from "./register.mjs";
 import {cleanupPending, readInput, readResponse} from "./storage.mjs";
 
-const unfinished = new Set([
-  "GET /plans", "POST /jobs/handshake", "POST /jobs", "POST /jobs/status", "POST /jobs/acceptances",
-  "POST /jobs/lookup", "POST /responses/collect", "POST /responses/fetch", "POST /responses/acknowledge",
-]);
+const dispatchRoutes = new Set(["GET /plans","POST /jobs/handshake","POST /jobs","POST /jobs/status",
+  "POST /jobs/acceptances","POST /jobs/lookup"]);
+const unfinished = new Set(["POST /responses/collect","POST /responses/fetch","POST /responses/acknowledge"]);
 
-async function route(request, env) {
+function attachment(object) {
+  return new Response(object.body,{headers:{"Content-Type":MIME,"Cache-Control":"no-store",
+    "Content-Disposition":"attachment","X-Content-Type-Options":"nosniff"}});
+}
+
+async function route(request, env, ctx) {
   const actor = await authenticate(request, env);
   const url = new URL(request.url);
   const path = url.pathname.split("/").slice(1);
   if (unfinished.has(request.method + " " + url.pathname)) throw new Fault(501, "route_not_implemented");
+  if (dispatchRoutes.has(request.method+" "+url.pathname) || path[0] === "pipeline") {
+    check(env.AUTOSCRIBE_DISPATCH_ENABLED === "true","dispatch_disabled",503);
+  }
+  if (request.method === "GET" && url.pathname === "/plans") return plans(env,actor,request.headers.get("Accept"));
+  if (request.method === "GET" && path.length === 5 && path[0] === "pipeline" &&
+    path[1] === "jobs" && path[3] === "input") {
+    return attachment(await readInput(env,actor,path[2],offset(path[4])));
+  }
+  if (request.method === "POST") {
+    switch (url.pathname) {
+      case "/jobs/handshake": return reply(await reserve(env,actor,await clientControl(request)));
+      case "/jobs": return reply({type:"upload",job_id:await ingest(request,env,actor,ctx),state:"queued"},202);
+      case "/jobs/status": return snapshot(env,actor,await clientControl(request),"status");
+      case "/jobs/acceptances": return snapshot(env,actor,await clientControl(request),"discover");
+      case "/jobs/lookup": return lookup(env,actor,await clientControl(request));
+    }
+  }
   check(path[0] === "operator" && actor.role === "operator", "route_not_found", 404);
   if (request.method === "POST" && path.length === 2 && path[1] === "housekeeping") {
     const value = await control(request);
@@ -58,9 +81,9 @@ async function route(request, env) {
 }
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     try {
-      return await route(request, env);
+      return await route(request, env, ctx);
     } catch (error) {
       if (error instanceof Fault) return reply({type:"error",error:error.message,...error.details},error.status);
       return reply({type:"error",error:"worker_unavailable"},503);

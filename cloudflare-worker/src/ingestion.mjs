@@ -1,0 +1,79 @@
+import {claimNotification, claimUpload, configuredServer, finishNotification, sealUpload, uploadIssue} from "./register.mjs";
+import {finishInput, storeInputRecord, uploadContext} from "./storage.mjs";
+import {check, Fault, frame, ID, MIME, readFrames, UUID, valid} from "./protocol.mjs";
+
+function destination(env, project) {
+  let target, url;
+  try {
+    const targets = JSON.parse(env.AUTOSCRIBE_NOTIFICATION_TARGETS);
+    target = Object.hasOwn(targets,project) ? targets[project] : null;
+    url = new URL(target?.url);
+  } catch {
+    throw new Fault(503,"notification_target_unconfigured");
+  }
+  const server = target.server ?? "biznet";
+  check(valid(ID,server) && configuredServer(env,server) && url.protocol === "https:" &&
+    !url.username && !url.password && !url.search && !url.hash &&
+    valid(/^[A-Za-z0-9._~+/=-]{32,512}$/,target.token),"notification_target_unconfigured",503);
+  return {server,url,token:target.token};
+}
+
+export async function notify(env, job, target, send = fetch) {
+  if (!await claimNotification(env,job,target.server)) return;
+  let response;
+  try {
+    response = await send(target.url, {
+      method:"POST",redirect:"manual",signal:AbortSignal.timeout(3000),
+      headers:{Authorization:"Bearer "+target.token,"Content-Type":MIME,Accept:MIME},
+      body:frame({type:"input_available",job_id:job.id,project_id:job.project,
+        origin_id:job.origin,source_commit_sha:job.commit_sha,package_sha256:job.package_sha256}),
+    });
+  } catch {
+    await finishNotification(env,job,target.server,"transport_error",null);
+    return;
+  }
+  if (response.body) void response.body.cancel().catch(() => {});
+  await finishNotification(env,job,target.server,"headers_received",response.status);
+}
+
+const safeCode = error => error instanceof Fault ? error.message : "upload_interrupted";
+
+export async function ingest(request, env, actor, ctx) {
+  let job;
+  let continuing = false;
+  try {
+    let input;
+    for await (const record of readFrames(request)) {
+      if (!input) {
+        check(record.value.type === "manifest" && valid(UUID,record.value.job_id),"expected_manifest");
+        job = await claimUpload(env,actor,record.value.job_id,record.value);
+        input = uploadContext(job);
+      }
+      await storeInputRecord(env,input,record);
+    }
+    check(input && input.ordinal === input.expected.files.length+2,"input_incomplete");
+    // Only a clean EOF can reach this point. On disconnect, Cloudflare may
+    // cancel earlier work. Keep the bounded post-EOF continuation attached.
+    continuing = true;
+    const completion = (async () => {
+      let sealed = false;
+      try {
+        await finishInput(env,input);
+        const target = destination(env,job.project);
+        await sealUpload(env,job,input.ordinal,target.server);
+        sealed = true;
+        await notify(env,job,target);
+      } catch (error) {
+        if (!sealed) await uploadIssue(env,job,safeCode(error)).catch(() => {});
+        throw error;
+      }
+    })();
+    ctx.waitUntil(completion.catch(() => {}));
+    await completion;
+    return job.id;
+  } catch (error) {
+    // Do not retry a seal, a D1 write or an external handoff.
+    if (job && !continuing) await uploadIssue(env,job,safeCode(error)).catch(() => {});
+    throw error;
+  }
+}
