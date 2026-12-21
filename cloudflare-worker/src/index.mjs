@@ -1,6 +1,8 @@
 import {authenticate} from "./auth.mjs";
 import {check, clientControl, control, Fault, fields, ID, MIME, reply, UUID, valid} from "./protocol.mjs";
-import {lookup, plans, snapshot} from "./discovery.mjs";
+import {collect, lookup, plans, snapshot} from "./discovery.mjs";
+import {deliveryNotice, fetchResponse} from "./delivery.mjs";
+import {cleanupStaging, pipelineReturn} from "./returns.mjs";
 import {ingest} from "./ingestion.mjs";
 import {inspect, listObjects, offset} from "./operator.mjs";
 import {assign, closeStale, discard, housekeeping, reserve} from "./register.mjs";
@@ -8,7 +10,7 @@ import {cleanupPending, readInput, readResponse} from "./storage.mjs";
 
 const dispatchRoutes = new Set(["GET /plans","POST /jobs/handshake","POST /jobs","POST /jobs/status",
   "POST /jobs/acceptances","POST /jobs/lookup"]);
-const unfinished = new Set(["POST /responses/collect","POST /responses/fetch","POST /responses/acknowledge"]);
+const responseRoutes = new Set(["POST /responses/collect","POST /responses/fetch","POST /responses/acknowledge"]);
 
 function attachment(object) {
   return new Response(object.body,{headers:{"Content-Type":MIME,"Cache-Control":"no-store",
@@ -19,7 +21,12 @@ async function route(request, env, ctx) {
   const actor = await authenticate(request, env);
   const url = new URL(request.url);
   const path = url.pathname.split("/").slice(1);
-  if (unfinished.has(request.method + " " + url.pathname)) throw new Fault(501, "route_not_implemented");
+  const pipelineReturnRoute = request.method === "POST" && path.length === 4 && path[0] === "pipeline" &&
+    path[1] === "jobs" && path[3] === "return";
+  if (responseRoutes.has(request.method+" "+url.pathname) || pipelineReturnRoute) {
+    check(env.AUTOSCRIBE_RESPONSE_ENABLED === "true","response_disabled",503);
+  }
+  if (pipelineReturnRoute) return reply(await pipelineReturn(request,env,actor,path[2],ctx),202);
   if (dispatchRoutes.has(request.method+" "+url.pathname) || path[0] === "pipeline") {
     check(env.AUTOSCRIBE_DISPATCH_ENABLED === "true","dispatch_disabled",503);
   }
@@ -30,6 +37,9 @@ async function route(request, env, ctx) {
   }
   if (request.method === "POST") {
     switch (url.pathname) {
+      case "/responses/collect": return collect(env,actor,await clientControl(request));
+      case "/responses/fetch": return fetchResponse(request,env,actor);
+      case "/responses/acknowledge": return deliveryNotice(request,env,actor,ctx);
       case "/jobs/handshake": return reply(await reserve(env,actor,await clientControl(request)));
       case "/jobs": return reply({type:"upload",job_id:await ingest(request,env,actor,ctx),state:"queued"},202);
       case "/jobs/status": return snapshot(env,actor,await clientControl(request),"status");
@@ -61,7 +71,7 @@ async function route(request, env, ctx) {
   }
   if (request.method === "POST" && path.length === 4) {
     const operation = path[3];
-    check(["assign","discard","close","cleanup"].includes(operation), "route_not_found", 404);
+    check(["assign","discard","close","cleanup","cleanup-staging"].includes(operation), "route_not_found", 404);
     const value = await control(request);
     check(value.type === operation, "invalid_operation");
     if (operation === "assign") {
@@ -73,6 +83,7 @@ async function route(request, env, ctx) {
     } else {
       check(fields(value, ["type"]), "invalid_operation");
       if (operation === "close") await closeStale(env,actor,id);
+      else if (operation === "cleanup-staging") return reply(await cleanupStaging(env,actor,id));
       else await cleanupPending(env,actor,id);
     }
     return reply({type:"operator_result", operation, job_id:id});

@@ -9,7 +9,7 @@ export function objectMatches(object, size, digest) {
   return object && object.size === size && object.checksums?.sha256 && hex(object.checksums.sha256) === digest;
 }
 
-async function createObject(env, key, data, size, checksum, verifyWithHead = true) {
+export async function createObject(env, key, data, size, checksum, verifyWithHead = true) {
   const stored = await env.EVIDENCE.put(key, data, {
     onlyIf: new Headers({"If-None-Match": "*"}),
     storageClass: "Standard",
@@ -134,7 +134,10 @@ export async function readInput(env, actor, id, ordinal, operation = "input_read
 async function readChecked(env, key, size, checksum, deadline) {
   const object = await env.EVIDENCE.get(key);
   check(object || !deadline || deadline > new Date().toISOString(), "evidence_expired", 410);
-  check(objectMatches(object, size, checksum), "evidence_unavailable_or_unverified", 503);
+  if (!objectMatches(object, size, checksum)) {
+    if (object?.body) await object.body.cancel().catch(() => {});
+    check(false,"evidence_unavailable_or_unverified",503);
+  }
   return object;
 }
 
@@ -155,8 +158,8 @@ async function responseCopy(env, key, artifact) {
   }
 }
 
-export async function publishResponse(env, actor, id, artifact) {
-  const job = await jobFor(env, actor, "response", id);
+export async function publishResponse(env, job, claim, artifact) {
+  const id = job.id;
   check(job.disposition === null && ["queued","running"].includes(job.stage), "response_state_conflict", 409);
   const m = artifact.manifest;
   check(fields(m, ["job_id","project_id","source_commit_sha","plan","package_sha256",
@@ -177,8 +180,9 @@ export async function publishResponse(env, actor, id, artifact) {
   const row = await env.DB.prepare(`INSERT INTO responses(job_id,response_id,response_sha256,files,pending_key,forensic_key,
     object_bytes,object_sha256,pending_at,forensic_at,forensic_expires_at)
     SELECT id,?,?,?,?,?,?,?,?,?,? FROM jobs WHERE id=? AND assigned_server=? AND disposition IS NULL
-    AND stage IN ('queued','running') RETURNING job_id`).bind(m.response_id,response_sha256,canonical(m.files),
-      pending,forensic,artifact.bytes,artifact.sha256,p.uploaded,f.uploaded,f.expires,id,job.assigned_server).first();
+    AND stage IN ('queued','running') AND EXISTS(SELECT 1 FROM return_attempts WHERE job_id=jobs.id
+      AND claim=? AND phase='verified') RETURNING job_id`).bind(m.response_id,response_sha256,canonical(m.files),
+      pending,forensic,artifact.bytes,artifact.sha256,p.uploaded,f.uploaded,f.expires,id,job.assigned_server,claim).first();
   check(row, "response_publish_conflict", 409);
 }
 
@@ -196,14 +200,32 @@ export async function readResponse(env, actor, id, copy, identity, operation = "
   }
   check(key === row[copy + "_key"] && (copy !== "pending" || row.pending_removed_at === null),
     "record_not_found", 404);
-  return readChecked(env, key, row.object_bytes, row.object_sha256,
+  const object = await readChecked(env, key, row.object_bytes, row.object_sha256,
     copy === "forensic" ? row.forensic_expires_at : null);
+  if (operation === "fetch") {
+    try {
+      const stillAvailable = await env.DB.prepare(`SELECT j.id FROM jobs j JOIN responses r ON r.job_id=j.id
+        WHERE j.id=? AND j.stage='ready' AND j.disposition IS NULL AND r.response_id=? AND r.response_sha256=?
+          AND r.pending_removed_at IS NULL`).bind(id,identity.response_id,identity.response_sha256).first();
+      check(stillAvailable,"response_not_available",404);
+    } catch (error) {
+      await object.body.cancel().catch(() => {});
+      throw error;
+    }
+  }
+  return object;
 }
 
 export async function cleanupPending(env, actor, id) {
   const job = await jobFor(env, actor, "cleanup", id);
   check(["delivered","discarded"].includes(job.disposition), "pending_protected", 409);
-  const row = await env.DB.prepare("SELECT pending_key,pending_removed_at FROM responses WHERE job_id=?").bind(id).first();
+  return removeDisposedPending(env,actor,id);
+}
+
+// Only called after explicit operator authorization or a winning durable notice.
+export async function removeDisposedPending(env, actor, id) {
+  const row = await env.DB.prepare(`SELECT r.pending_key,r.pending_removed_at FROM responses r JOIN jobs j ON j.id=r.job_id
+    WHERE r.job_id=? AND j.disposition IN ('delivered','discarded')`).bind(id).first();
   check(row && row.pending_key === responseKey(id,"pending"), "response_reference_missing", 409);
   if (row.pending_removed_at !== null) return;
   await env.EVIDENCE.delete(row.pending_key);

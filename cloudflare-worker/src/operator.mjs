@@ -34,6 +34,8 @@ export async function inspect(env, actor, id, url) {
       ORDER BY ordinal LIMIT 8`).bind(id,Math.max(0,start-1)),
   ]);
   const notification = await env.DB.prepare("SELECT server,attempted_at,outcome,http_status,finished_at FROM notifications WHERE job_id=?").bind(id).first();
+  const returnAttempt = await env.DB.prepare(`SELECT claim,server,kind,phase,response_id,response_sha256,issue,started_at,copies_started_at
+    FROM return_attempts WHERE job_id=?`).bind(id).first();
   const inputs = [];
   for (const row of inputRows.results) {
     const key = inputKey(id,row.ordinal);
@@ -59,7 +61,7 @@ export async function inspect(env, actor, id, url) {
     failure_code:job.failure_code, assigned_server:job.assigned_server, runtime_redis_id:job.runtime_redis_id,
     runtime_reference:job.runtime_redis_id === null ? "unknown" : "bound_server_evidence_unverified",
     history_eligible_at:job.disposition_at ? new Date(Date.parse(job.disposition_at)+90*86400000).toISOString() : null,
-    upload_claimed:job.upload_claim !== null, upload_issue:job.upload_issue, notification, input_expected:count+2, input_indexed:job.next_input, input_bytes:job.input_bytes, inputs, response,
+    upload_claimed:job.upload_claim !== null, upload_issue:job.upload_issue, notification, return_attempt:returnAttempt, input_expected:count+2, input_indexed:job.next_input, input_bytes:job.input_bytes, inputs, response,
     response_members:members.results, next_slot:nextSlot < count+2 ? nextSlot : null,
     events:eventPage, next_event:events.results.length > 25 ? eventPage.at(-1).sequence : null};
 }

@@ -3,6 +3,7 @@ import {AsyncLocalStorage} from "node:async_hooks";
 import {spawn} from "node:child_process";
 import {createInterface} from "node:readline";
 import {createHash, randomUUID, timingSafeEqual, webcrypto} from "node:crypto";
+import {checkReturns} from "./returns-check.mjs";
 import worker from "../src/index.mjs";
 import {canonical,encode,frame,LINE,MIME,readFrames,SHA,sha256,TRANSFER} from "../src/protocol.mjs";
 
@@ -21,17 +22,27 @@ Object.defineProperty(globalThis,"crypto",{configurable:true,value:{
   },
 }});
 
+globalThis.FixedLengthStream = class extends TransformStream {
+  constructor(size) {
+    let actual = 0;
+    super({
+      transform(chunk,controller) { actual+=chunk.length; assert.ok(actual<=size); controller.enqueue(chunk); },
+      flush() { assert.equal(actual,size); },
+    });
+  }
+};
+
 const project = "book", origin = "machine", server = "biznet";
 const tokens = {dispatch:"dispatch_fixture_token_0123456789012",retrieve:"retrieve_fixture_token_0123456789012",
   pipeline:"pipeline_fixture_token_0123456789012",wrong:"wrong_origin_fixture_token_01234567890",
   other:"other_server_fixture_token_01234567890",operator:"operator_fixture_token_0123456789012"};
 const rows = [
   ["dispatch","dispatch",origin,null,["reserve","submit","status"]],
-  ["retrieve","retrieve",origin,null,["discover"]],
-  ["pipeline","pipeline",null,server,["input_read"]],
+  ["retrieve","retrieve",origin,null,["discover","fetch","deliver"]],
+  ["pipeline","pipeline",null,server,["input_read","response","failure","runtime"]],
   ["wrong","dispatch","other-machine",null,["reserve","submit","status"]],
-  ["other","pipeline",null,"other-server",["input_read"]],
-  ["operator","operator",null,null,["inspect"]],
+  ["other","pipeline",null,"other-server",["input_read","response","failure","runtime"]],
+  ["operator","operator",null,null,["inspect","cleanup","discard","close"]],
 ];
 const principals = await Promise.all(rows.map(async ([id,role,origin,server,operations]) =>
   ({id,role,enabled:true,token_sha256:await sha256(encode.encode(tokens[id])),grants:[{project,origin,server,operations}]})));
@@ -55,7 +66,7 @@ function binding() {
 
 const requestMetrics = new AsyncLocalStorage();
 const maxima = new Map();
-function counters() { return {d1:0,sql:0,r2:0,external:0,sqliteWrites:0,returnedRows:0}; }
+function counters() { return {d1:0,sql:0,r2:0,external:0,sqliteWrites:0,returnedRows:0,r2Put:0,r2Get:0,r2Head:0,r2Delete:0,r2List:0}; }
 function harness(sql) {
   const counts = counters();
   const hooks = {cap:Infinity};
@@ -80,6 +91,7 @@ function harness(sql) {
   }
   const execute = async (stmt,mode) => {
     count("d1",1);
+    if (hooks.beforeSQL) await hooks.beforeSQL(stmt);
     const result = await sql.rpc(stmt);
     work([result]);
     return mode === "first" ? result.results[0] ?? null : result;
@@ -100,22 +112,44 @@ function harness(sql) {
       return results;
     },
   };
+  function r2(kind) {
+    count("r2");
+    counts[kind]++;
+    const current = requestMetrics.getStore();
+    if (current) current[kind]++;
+  }
   const EVIDENCE = {
-    async put(key,bytes,options) {
-      count("r2");
+    async put(key,data,options) {
+      r2("r2Put");
+      if (hooks.beforePut) await hooks.beforePut(key);
       if (objects.has(key)) return null;
+      const bytes = data instanceof ReadableStream ? new Uint8Array(await new Response(data).arrayBuffer()) : data;
       const hash = await sha256(bytes);
       assert.equal(hash,options.sha256);
       const object = {key,size:bytes.length,checksums:{sha256:Buffer.from(hash,"hex")},uploaded:new Date(),
-        arrayBuffer:async()=>bytes,body:new Blob([bytes]).stream()};
+        arrayBuffer:async()=>bytes,get body() { return new Blob([bytes]).stream(); }};
       objects.set(key,object);
       if (hooks.afterPut) await hooks.afterPut(object);
       return hooks.badPut ? {...object,size:object.size+1} : object;
     },
-    async get(key) { count("r2"); return objects.get(key) ?? null; },
-    async head(key) { count("r2"); return objects.get(key) ?? null; },
+    async get(key) {
+      r2("r2Get");
+      if (hooks.get) return hooks.get(key,objects.get(key));
+      return objects.get(key) ?? null;
+    },
+    async head(key) { r2("r2Head"); return objects.get(key) ?? null; },
+    async list({prefix,limit}) {
+      r2("r2List");
+      const matching = [...objects.values()].filter(object=>object.key.startsWith(prefix));
+      return {objects:matching.slice(0,limit),truncated:matching.length>limit};
+    },
+    async delete(keys) {
+      r2("r2Delete");
+      if (hooks.beforeDelete) await hooks.beforeDelete(keys);
+      for (const key of Array.isArray(keys) ? keys : [keys]) objects.delete(key);
+    },
   };
-  const env = {DB,EVIDENCE,AUTOSCRIBE_DISPATCH_ENABLED:"true",AUTOSCRIBE_PRINCIPALS:JSON.stringify(principals),AUTOSCRIBE_SERVER_IDS:'["biznet"]',
+  const env = {DB,EVIDENCE,AUTOSCRIBE_DISPATCH_ENABLED:"true",AUTOSCRIBE_RESPONSE_ENABLED:"true",AUTOSCRIBE_PRINCIPALS:JSON.stringify(principals),AUTOSCRIBE_SERVER_IDS:'["biznet"]',
     AUTOSCRIBE_CURSOR_KEY:"offline_cursor_fixture_key_0123456789012",
     AUTOSCRIBE_NOTIFICATION_TARGETS:JSON.stringify({book:{url:"https://biznet.invalid/inbox",token:tokens.pipeline}})};
   globalThis.fetch = async (url,request) => {
@@ -160,10 +194,11 @@ async function call(path, data, kind="dispatch", options={}) {
     method:options.method ?? (data?"POST":"GET"),headers,
     ...(data ? {body:data instanceof ReadableStream?data:frame(data),duplex:"half"} : {}),
   }),fixture.env,{waitUntil(task){messages.push(task);}}));
-  const route = path.startsWith("/pipeline/") ? "pipeline-input" :
+  const route = path.startsWith("/pipeline/") ? (path.endsWith("/return") ? "pipeline-return" : "pipeline-input") :
     path.startsWith("/operator/jobs/") ? "operator-inspection" : path;
   const previous = maxima.get(route) ?? counters();
   maxima.set(route,Object.fromEntries(Object.keys(stats).map(k=>[k,Math.max(stats[k],previous[k])])));
+  if (options.headersOnly) return {status:response.status,response};
   const text = await response.text();
   return {status:response.status,text,rows:text.trim().split("\n").filter(Boolean).map(line=>JSON.parse(line))};
 }
@@ -215,23 +250,31 @@ try {
   await sql.rpc({type:"migrate",index:2});
   assert.equal((await exec("SELECT count(*) AS n FROM public_job_identity WHERE id=?",legacy)).results[0].n,1);
   assert.equal((await exec("SELECT count(*) AS n FROM job_events WHERE job_id=?",legacy)).results[0].n,2);
+  assert.equal((await call("/plans",null)).status,503);
+  await exec("INSERT INTO dispatch_catalogue VALUES(?,?,?,?,?)",project,"edit","pln_TEST","Edit fixture","test-rev");
+  const beforeUpgrade = await submission(1);
+  const priorJob = await reserve(beforeUpgrade);
+  assert.equal((await upload(priorJob,beforeUpgrade)).status,202);
+  await sql.rpc({type:"migrate",index:3});
+  await assertStage(priorJob,"queued");
   assert.equal((await call("/operator/jobs/"+legacy,null,"operator")).rows[0].inputs[0].evidence,"checksum_matches");
+  assert.equal((await call("/pipeline/jobs/"+priorJob+"/input/1",null,"pipeline")).status,200);
   const fresh = binding();
   try {
-    for (let index=0;index<3;index++) await fresh.rpc({type:"migrate",index});
+    for (let index=0;index<4;index++) await fresh.rpc({type:"migrate",index});
     assert.equal((await fresh.rpc({sql:"PRAGMA integrity_check"})).results[0].integrity_check,"ok");
   } finally { fresh.close(); }
 
   fixture.env.AUTOSCRIBE_DISPATCH_ENABLED="false";
   assert.equal((await call("/plans",null)).status,503);
   fixture.env.AUTOSCRIBE_DISPATCH_ENABLED="true";
-  assert.equal((await call("/plans",null)).status,503);
-  await exec("INSERT INTO dispatch_catalogue VALUES(?,?,?,?,?)",project,"edit","pln_TEST","Edit fixture","test-rev");
   assert.deepEqual((await call("/plans",null)).rows,[
     {label:"Edit fixture",plan_id:"pln_TEST",slug:"edit",type:"plan"},{count:1,next_cursor:null,type:"page_end"},
   ]);
   assert.equal((await call("/plans",null,"dispatch",{accept:"application/json"})).rows[0].schema,"autoscribe.plan-index.v1");
-  assert.equal((await call("/responses/collect",{type:"collect"})).status,501);
+  fixture.env.AUTOSCRIBE_RESPONSE_ENABLED="false";
+  assert.equal((await call("/responses/collect",{type:"collect",jobs:[]},"retrieve")).status,503);
+  fixture.env.AUTOSCRIBE_RESPONSE_ENABLED="true";
 
   for (const [n,body] of [[1,"x\r\nβ"],[21,"x"],[22,"x"],[23,"x"],[180,""],[2,"X".repeat(2*1024*1024)]]) {
     const batch = await submission(n,body);
@@ -392,6 +435,8 @@ try {
   await assert.rejects(consume([new Uint8Array([123,34,255,34,58,49,125,10])]),/invalid_frame/);
   await assert.rejects(consume([encode.encode('{"a":1,"a":2}\n')]),/duplicate_json_key/);
   assert.equal((await exec("PRAGMA integrity_check")).results[0].integrity_check,"ok");
+  const pinnedClient = process.env.AUTOSCRIBE_PINNED_CLIENT ?? "/home/jeremy/Codex/autoscribe-client";
+  await checkReturns({call,exec,fixture,project,origin,stream,reserve,submission,upload,assertStage,randomUUID,pinnedClient});
   await Promise.all(messages);
   console.log("ROUTE_MAXIMA",JSON.stringify(Object.fromEntries(maxima)));
   console.log("Offline checks passed.");

@@ -6,6 +6,7 @@ preview_urls = false
 
 [vars]
 AUTOSCRIBE_DISPATCH_ENABLED = "false"
+AUTOSCRIBE_RESPONSE_ENABLED = "false"
 
 [observability]
 enabled = false
@@ -27,6 +28,7 @@ preview_urls = false
 
 [env.production.vars]
 AUTOSCRIBE_DISPATCH_ENABLED = "false"
+AUTOSCRIBE_RESPONSE_ENABLED = "false"
 
 [env.production.observability]
 enabled = false

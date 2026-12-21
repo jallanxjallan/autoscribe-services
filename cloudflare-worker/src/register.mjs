@@ -12,12 +12,15 @@ export async function jobFor(env, actor, operation, id) {
   check(valid(UUID, id), "job_not_found", 404);
   const job = await env.DB.prepare("SELECT * FROM jobs WHERE id=?").bind(id).first();
   if (!job) throw new Fault(404, "job_not_found");
-  try {
-    authorize(actor, operation, scope(job));
-  } catch {
-    throw new Fault(404, "job_not_found");
+  for (const candidate of Array.isArray(operation) ? operation : [operation]) {
+    try {
+      authorize(actor,candidate,scope(job));
+      return job;
+    } catch (error) {
+      if (!(error instanceof Fault) || error.status !== 403) throw error;
+    }
   }
-  return job;
+  throw new Fault(404,"job_not_found");
 }
 
 export function manifest(job) {
@@ -105,20 +108,35 @@ const PAGE_RUNTIME = 512;
 export const failureCodes = new Set(["allocation_failed", "execution_failed", "export_failed", "interrupted"]);
 const discardCodes = new Set(["operator_review", "superseded", "corrupt_result", "withdrawn"]);
 
-export async function recordFailure(env, actor, id, code, runtime) {
-  const job = await jobFor(env, actor, "failure", id);
-  check(failureCodes.has(code) && (code !== "allocation_failed" || runtime === undefined && !job.runtime_redis_id),
-    "invalid_failure_code");
-  // Runtime binding is a distinct event, even when the failure report is the
-  // first event to carry it.
-  if (runtime !== undefined) await bindRuntime(env, actor, id, runtime);
+export async function claimReturn(env, job, kind, output) {
+  const claim = crypto.randomUUID();
+  const row = await env.DB.prepare(`INSERT INTO return_attempts(job_id,claim,server,kind,response_id,response_sha256)
+    SELECT id,?,assigned_server,?,?,? FROM jobs WHERE id=? AND assigned_server=? AND stage IN ('queued','running')
+      AND disposition IS NULL ON CONFLICT(job_id) DO NOTHING RETURNING claim`)
+    .bind(claim,kind,output?.response_id ?? null,output?.response_sha256 ?? null,job.id,job.assigned_server).first();
+  check(row?.claim === claim,"return_already_claimed_or_ineligible",409);
+  return claim;
+}
+
+export async function verifyReturn(env, job, claim) {
+  const row = await env.DB.prepare(`UPDATE return_attempts SET phase='verified',copies_started_at=${nowSQL} WHERE job_id=? AND claim=?
+    AND kind='result' AND phase='receiving' AND EXISTS(
+      SELECT 1 FROM jobs WHERE id=? AND assigned_server=return_attempts.server AND disposition IS NULL
+        AND stage IN ('queued','running')) RETURNING claim`).bind(job.id,claim,job.id).first();
+  check(row?.claim === claim,"return_state_conflict",409);
+}
+
+export async function interruptReturn(env, job, claim, issue) {
+  await env.DB.prepare(`UPDATE return_attempts SET phase='interrupted',issue=?
+    WHERE job_id=? AND claim=? AND phase IN ('receiving','verified') RETURNING claim`).bind(issue,job.id,claim).first();
+}
+
+export async function recordFailure(env, job, claim, code) {
   const changed = await env.DB.prepare(`UPDATE jobs SET stage='failed',failure_code=? WHERE id=? AND assigned_server=?
     AND disposition IS NULL AND stage IN ('queued','running') AND (? <> 'allocation_failed' OR runtime_redis_id IS NULL)
-    RETURNING id`).bind(code, id, job.assigned_server, code).first();
-  if (!changed) {
-    const current = await jobFor(env, actor, "failure", id);
-    check(current.stage === "failed" && current.failure_code === code, "failure_state_conflict", 409);
-  }
+    AND EXISTS(SELECT 1 FROM return_attempts WHERE job_id=jobs.id AND server=jobs.assigned_server AND kind='failure'
+      AND phase='receiving' AND claim=?) RETURNING id`).bind(code,job.id,job.assigned_server,code,claim).first();
+  check(changed?.id === job.id,"failure_state_conflict",409);
 }
 
 export async function markDelivery(env, actor, notice) {
@@ -130,10 +148,11 @@ export async function markDelivery(env, actor, notice) {
     WHERE id=? AND stage='ready' AND disposition IS NULL AND EXISTS(SELECT 1 FROM responses
       WHERE job_id=jobs.id AND response_id=? AND response_sha256=?) RETURNING id`)
     .bind(actor.id, job.id, notice.response_id, notice.response_sha256).first();
-  if (changed) return;
+  if (changed) return job;
   const prior = await env.DB.prepare(`SELECT j.disposition FROM jobs j JOIN responses r ON r.job_id=j.id
     WHERE j.id=? AND r.response_id=? AND r.response_sha256=?`).bind(job.id, notice.response_id, notice.response_sha256).first();
   check(prior?.disposition === "delivered", "delivery_conflict", 409);
+  return null;
 }
 
 export async function discard(env, actor, id, response, digest, reason) {
@@ -150,7 +169,9 @@ export async function closeStale(env, actor, id) {
   await jobFor(env, actor, "close", id);
   const row = await env.DB.prepare(`UPDATE jobs SET disposition=CASE WHEN stage='failed' THEN 'closed_failed' ELSE 'abandoned' END,
     disposition_at=${nowSQL},disposition_actor=?,disposition_reason='manual_disposition' WHERE id=?
-    AND disposition IS NULL AND stage IN ('handshake','incomplete','failed') RETURNING id`).bind(actor.id,id).first();
+    AND disposition IS NULL AND (stage IN ('handshake','incomplete','failed') OR
+    (stage IN ('queued','running') AND EXISTS(SELECT 1 FROM return_attempts
+      WHERE job_id=jobs.id AND phase='interrupted' AND copies_started_at IS NULL))) RETURNING id`).bind(actor.id,id).first();
   check(row, "close_conflict", 409);
 }
 
