@@ -1,0 +1,36 @@
+name = "autoscribe-worker-dev"
+main = "src/index.mjs"
+compatibility_date = "2026-12-01"
+workers_dev = false
+preview_urls = false
+
+[observability]
+enabled = false
+
+[[d1_databases]]
+binding = "DB"
+database_name = "autoscribe-worker-dev"
+database_id = "<DEV_D1_DATABASE_ID>"
+migrations_dir = "migrations"
+
+[[r2_buckets]]
+binding = "EVIDENCE"
+bucket_name = "<DEV_PRIVATE_STANDARD_BUCKET>"
+
+[env.production]
+name = "autoscribe-worker"
+workers_dev = false
+preview_urls = false
+
+[env.production.observability]
+enabled = false
+
+[[env.production.d1_databases]]
+binding = "DB"
+database_name = "autoscribe-worker"
+database_id = "<PROD_D1_DATABASE_ID>"
+migrations_dir = "migrations"
+
+[[env.production.r2_buckets]]
+binding = "EVIDENCE"
+bucket_name = "<PROD_PRIVATE_STANDARD_BUCKET>"

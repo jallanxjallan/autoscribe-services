@@ -1,0 +1,184 @@
+import {authorize} from "./auth.mjs";
+import {canonical, check, encode, Fault, fields, ID, SHA, sha256, SLUG, UUID, valid} from "./protocol.mjs";
+
+const nowSQL = "strftime('%Y-%m-%dT%H:%M:%fZ','now')";
+export const planPattern = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
+
+export function scope(job) {
+  return {project: job.project, origin: job.origin, server: job.assigned_server};
+}
+
+export async function jobFor(env, actor, operation, id) {
+  check(valid(UUID, id), "job_not_found", 404);
+  const job = await env.DB.prepare("SELECT * FROM jobs WHERE id=?").bind(id).first();
+  if (!job) throw new Fault(404, "job_not_found");
+  try {
+    authorize(actor, operation, scope(job));
+  } catch {
+    throw new Fault(404, "job_not_found");
+  }
+  return job;
+}
+
+export function manifest(job) {
+  return {project_id: job.project, source_commit_sha: job.commit_sha, plan: job.plan,
+    submission_key: job.submission_key, files: JSON.parse(job.slugs).map(slug => ({slug, body: slug + ".md"}))};
+}
+
+export async function reserve(env, actor, request) {
+  const keys = ["type", "origin_id", "project_id", "source_commit_sha", "plan", "slugs", "submission_key", "package_sha256"];
+  check(fields(request, keys) && request.type === "handshake" && valid(ID, request.project_id) &&
+    valid(ID, request.origin_id) && valid(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/, request.source_commit_sha) &&
+    valid(planPattern, request.plan) && valid(SHA, request.submission_key) && valid(SHA, request.package_sha256) &&
+    Array.isArray(request.slugs) && request.slugs.length > 0 && request.slugs.every(s => valid(SLUG, s)) &&
+    new Set(request.slugs).size === request.slugs.length, "invalid_reservation");
+  const {project_id, origin_id, source_commit_sha, plan, slugs, submission_key, package_sha256} = request;
+  authorize(actor, "reserve", {project: project_id, origin: origin_id});
+  check(submission_key === await sha256(encode.encode(canonical({project_id, source_commit_sha, plan, slugs}))),
+    "submission_key_mismatch");
+  const id = crypto.randomUUID();
+  const ordered = canonical(slugs);
+  try {
+    // A single statement and its trigger reserve each slug or roll everything back.
+    await env.DB.prepare(`INSERT INTO jobs(id,project,origin,commit_sha,plan,slugs,submission_key,package_sha256)
+      VALUES(?,?,?,?,?,?,?,?)`).bind(id, project_id, origin_id, source_commit_sha, plan, ordered, submission_key, package_sha256).run();
+  } catch (error) {
+    const previous = await env.DB.prepare("SELECT id,package_sha256 FROM jobs WHERE project=? AND origin=? AND submission_key=?")
+      .bind(project_id, origin_id, submission_key).first();
+    if (previous) throw new Fault(409,
+      previous.package_sha256 === package_sha256 ? "existing_reservation" : "submission_digest_conflict",
+      {job_id:previous.id});
+    const active = await env.DB.prepare(`SELECT 1 AS present FROM active_slugs
+      WHERE project=? AND slug IN (SELECT value FROM json_each(?)) LIMIT 1`).bind(project_id, ordered).first();
+    if (active) throw new Fault(409, "slug_reserved");
+    throw error;
+  }
+  return {...request, job_id: id, state: "reserved", fresh: true};
+}
+
+export async function assign(env, actor, id, server) {
+  await jobFor(env, actor, "assign", id);
+  check(valid(ID, server) && configuredServer(env, server), "unknown_server");
+  const row = await env.DB.prepare(`UPDATE jobs SET assigned_server=? WHERE id=? AND stage='queued'
+    AND disposition IS NULL AND assigned_server IS NULL RETURNING id`).bind(server, id).first();
+  check(row, "assignment_conflict", 409);
+}
+
+function configuredServer(env, server) {
+  try {
+    const value = JSON.parse(env.AUTOSCRIBE_SERVER_IDS);
+    return Array.isArray(value) && value.includes(server);
+  } catch {
+    return false;
+  }
+}
+
+export async function bindRuntime(env, actor, id, runtime) {
+  const job = await jobFor(env, actor, "runtime", id);
+  check(runtime === undefined || typeof runtime === "string" && runtime.length > 0 &&
+    runtime.isWellFormed() && encode.encode(runtime).length <= PAGE_RUNTIME, "invalid_runtime_id");
+  if (runtime === undefined || job.runtime_redis_id === runtime) return;
+  try {
+    const changed = await env.DB.prepare(`UPDATE jobs SET runtime_redis_id=?,stage=CASE WHEN stage='queued' THEN 'running' ELSE stage END
+      WHERE id=? AND assigned_server=? AND disposition IS NULL AND runtime_redis_id IS NULL AND stage IN ('queued','running','failed','ready')
+      RETURNING id`).bind(runtime, id, job.assigned_server).first();
+    if (changed) return;
+  } catch (error) {
+    const other = await env.DB.prepare("SELECT id FROM jobs WHERE assigned_server=? AND runtime_redis_id=?")
+      .bind(job.assigned_server, runtime).first();
+    if (!other || other.id === id) {
+      if (other?.id === id) return;
+      throw error;
+    }
+  }
+  const current = await jobFor(env, actor, "runtime", id);
+  if (current.runtime_redis_id === runtime) return;
+  await env.DB.prepare("INSERT INTO job_events(job_id,kind,actor,code) VALUES(?,'binding_conflict',?,'runtime_binding_conflict')")
+    .bind(id, actor.id).run();
+  throw new Fault(409, "runtime_binding_conflict");
+}
+const PAGE_RUNTIME = 512;
+
+export const failureCodes = new Set(["allocation_failed", "execution_failed", "export_failed", "interrupted"]);
+const discardCodes = new Set(["operator_review", "superseded", "corrupt_result", "withdrawn"]);
+
+export async function recordFailure(env, actor, id, code, runtime) {
+  const job = await jobFor(env, actor, "failure", id);
+  check(failureCodes.has(code) && (code !== "allocation_failed" || runtime === undefined && !job.runtime_redis_id),
+    "invalid_failure_code");
+  // Runtime binding is a distinct event, even when the failure report is the
+  // first event to carry it.
+  if (runtime !== undefined) await bindRuntime(env, actor, id, runtime);
+  const changed = await env.DB.prepare(`UPDATE jobs SET stage='failed',failure_code=? WHERE id=? AND assigned_server=?
+    AND disposition IS NULL AND stage IN ('queued','running') AND (? <> 'allocation_failed' OR runtime_redis_id IS NULL)
+    RETURNING id`).bind(code, id, job.assigned_server, code).first();
+  if (!changed) {
+    const current = await jobFor(env, actor, "failure", id);
+    check(current.stage === "failed" && current.failure_code === code, "failure_state_conflict", 409);
+  }
+}
+
+export async function markDelivery(env, actor, notice) {
+  const job = await jobFor(env, actor, "deliver", notice.job_id);
+  check(fields(notice, ["type","job_id","project_id","origin_id","response_id","response_sha256"]) &&
+    notice.type === "delivery_notice" && notice.project_id === job.project && notice.origin_id === job.origin &&
+    valid(ID, notice.response_id) && valid(SHA, notice.response_sha256), "invalid_delivery");
+  const changed = await env.DB.prepare(`UPDATE jobs SET disposition='delivered',disposition_at=${nowSQL},disposition_actor=?
+    WHERE id=? AND stage='ready' AND disposition IS NULL AND EXISTS(SELECT 1 FROM responses
+      WHERE job_id=jobs.id AND response_id=? AND response_sha256=?) RETURNING id`)
+    .bind(actor.id, job.id, notice.response_id, notice.response_sha256).first();
+  if (changed) return;
+  const prior = await env.DB.prepare(`SELECT j.disposition FROM jobs j JOIN responses r ON r.job_id=j.id
+    WHERE j.id=? AND r.response_id=? AND r.response_sha256=?`).bind(job.id, notice.response_id, notice.response_sha256).first();
+  check(prior?.disposition === "delivered", "delivery_conflict", 409);
+}
+
+export async function discard(env, actor, id, response, digest, reason) {
+  await jobFor(env, actor, "discard", id);
+  check(valid(ID, response) && valid(SHA, digest) && discardCodes.has(reason), "invalid_discard");
+  const row = await env.DB.prepare(`UPDATE jobs SET disposition='discarded',disposition_at=${nowSQL},
+    disposition_actor=?,disposition_reason=? WHERE id=? AND stage='ready' AND disposition IS NULL AND EXISTS(
+      SELECT 1 FROM responses WHERE job_id=jobs.id AND response_id=? AND response_sha256=?) RETURNING id`)
+    .bind(actor.id, reason, id, response, digest).first();
+  check(row, "discard_conflict", 409);
+}
+
+export async function closeStale(env, actor, id) {
+  await jobFor(env, actor, "close", id);
+  const row = await env.DB.prepare(`UPDATE jobs SET disposition=CASE WHEN stage='failed' THEN 'closed_failed' ELSE 'abandoned' END,
+    disposition_at=${nowSQL},disposition_actor=?,disposition_reason='manual_disposition' WHERE id=?
+    AND disposition IS NULL AND stage IN ('handshake','incomplete','failed') RETURNING id`).bind(actor.id,id).first();
+  check(row, "close_conflict", 409);
+}
+
+export async function housekeeping(env, actor, project) {
+  check(valid(ID,project), "invalid_project");
+  authorize(actor,"housekeeping",{project});
+  const cutoff = new Date(Date.now() - 90 * 86400000).toISOString();
+  const result = await env.DB.prepare(`DELETE FROM jobs WHERE id IN (SELECT j.id FROM jobs j
+    WHERE j.project=? AND j.disposition_at<=? AND NOT EXISTS (SELECT 1 FROM responses r WHERE r.job_id=j.id
+      AND r.pending_removed_at IS NULL) ORDER BY j.disposition_at,j.id LIMIT 25)`).bind(project, cutoff).run();
+  return result.meta.changes;
+}
+
+// A future list handler must authorize every project and origin before looking
+// up rows and paginate with a consistent snapshot. This single-ID helper
+// deliberately never emits the assigned server, runtime ID, or R2 keys.
+export async function jobOutcome(env, actor, operation, project, origin, id) {
+  check(["status","discover"].includes(operation) && valid(ID,project) && valid(ID,origin) && valid(UUID,id),
+    "invalid_lookup");
+  authorize(actor,operation,{project,origin});
+  const result = await env.DB.prepare(`SELECT j.*,r.response_id,r.response_sha256 FROM jobs j
+    LEFT JOIN responses r ON r.job_id=j.id WHERE j.id=? AND j.project=? AND j.origin=?`).bind(id,project,origin).first();
+  const row = {type:"job",job_id:id,project_id:project,origin_id:origin,state:"unknown"};
+  if (!result) return row;
+  row.manifest = manifest(result);
+  row.package_sha256 = result.package_sha256;
+  row.state = result.disposition === "abandoned" || result.disposition === "discarded" ? "empty" : result.stage;
+  row.delivery = result.disposition === "delivered" ? "acknowledged" : "outstanding";
+  if (result.failure_code) row.error = result.failure_code;
+  if (result.response_id && result.disposition !== "discarded") {
+    row.response = {response_id:result.response_id,response_sha256:result.response_sha256};
+  }
+  return row;
+}

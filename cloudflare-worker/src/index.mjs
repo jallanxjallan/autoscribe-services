@@ -1,0 +1,69 @@
+import {authenticate} from "./auth.mjs";
+import {check, control, Fault, fields, ID, MIME, reply, UUID, valid} from "./protocol.mjs";
+import {inspect, listObjects, offset} from "./operator.mjs";
+import {assign, closeStale, discard, housekeeping} from "./register.mjs";
+import {cleanupPending, readInput, readResponse} from "./storage.mjs";
+
+const unfinished = new Set([
+  "GET /plans", "POST /jobs/handshake", "POST /jobs", "POST /jobs/status", "POST /jobs/acceptances",
+  "POST /jobs/lookup", "POST /responses/collect", "POST /responses/fetch", "POST /responses/acknowledge",
+]);
+
+async function route(request, env) {
+  const actor = await authenticate(request, env);
+  const url = new URL(request.url);
+  const path = url.pathname.split("/").slice(1);
+  if (unfinished.has(request.method + " " + url.pathname)) throw new Fault(501, "route_not_implemented");
+  check(path[0] === "operator" && actor.role === "operator", "route_not_found", 404);
+  if (request.method === "POST" && path.length === 2 && path[1] === "housekeeping") {
+    const value = await control(request);
+    check(fields(value, ["type","project_id"]) && value.type === "housekeeping" && valid(ID,value.project_id), "invalid_housekeeping");
+    return reply({type:"housekeeping", deleted:await housekeeping(env, actor, value.project_id)});
+  }
+
+  const id = path[2];
+  check(path[1] === "jobs" && valid(UUID,id), "route_not_found", 404);
+  if (request.method === "GET") {
+    if (path.length === 3) return reply(await inspect(env,actor,id,url));
+    if (path.length === 5 && path[3] === "objects") {
+      return reply(await listObjects(env,actor,id,path[4],url.searchParams.get("cursor")));
+    }
+    if (path.length === 6 && path[3] === "content") {
+      const object = path[4] === "input" ? await readInput(env,actor,id,offset(path[5]),"content") :
+        path[4] === "response" ? await readResponse(env,actor,id,path[5],null,"content") : null;
+      check(object, "route_not_found", 404);
+      return new Response(object.body, {headers: {"Content-Type": MIME, "Cache-Control":"no-store",
+        "Content-Disposition":"attachment", "X-Content-Type-Options":"nosniff"}});
+    }
+  }
+  if (request.method === "POST" && path.length === 4) {
+    const operation = path[3];
+    check(["assign","discard","close","cleanup"].includes(operation), "route_not_found", 404);
+    const value = await control(request);
+    check(value.type === operation, "invalid_operation");
+    if (operation === "assign") {
+      check(fields(value, ["type","server_id"]), "invalid_assignment");
+      await assign(env,actor,id,value.server_id);
+    } else if (operation === "discard") {
+      check(fields(value, ["type","response_id","response_sha256","reason_code"]), "invalid_discard");
+      await discard(env,actor,id,value.response_id,value.response_sha256,value.reason_code);
+    } else {
+      check(fields(value, ["type"]), "invalid_operation");
+      if (operation === "close") await closeStale(env,actor,id);
+      else await cleanupPending(env,actor,id);
+    }
+    return reply({type:"operator_result", operation, job_id:id});
+  }
+  throw new Fault(404,"route_not_found");
+}
+
+export default {
+  async fetch(request, env) {
+    try {
+      return await route(request, env);
+    } catch (error) {
+      if (error instanceof Fault) return reply({type:"error",error:error.message,...error.details},error.status);
+      return reply({type:"error",error:"worker_unavailable"},503);
+    }
+  },
+};

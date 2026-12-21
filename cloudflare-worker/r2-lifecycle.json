@@ -1,0 +1,12 @@
+{
+  "rules": [
+    {
+      "id": "expire-forensic-after-30-days",
+      "enabled": true,
+      "conditions": { "prefix": "forensic/" },
+      "deleteObjectsTransition": {
+        "condition": { "type": "Age", "maxAge": 2592000 }
+      }
+    }
+  ]
+}
