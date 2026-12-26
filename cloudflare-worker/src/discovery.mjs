@@ -104,16 +104,14 @@ export async function lookup(env,actor,request) {
 export async function plans(env,actor,accept) {
   check(actor.role === "dispatch" && actor.ownerId,"forbidden",403);
   authorize(actor,"reserve",{ownerId:actor.ownerId});
-  const {results} = await env.DB.prepare("SELECT slug,plan_id,label FROM dispatch_catalogue ORDER BY slug LIMIT 4097").all();
+  const {results} = await env.DB.prepare("SELECT plan_id,label FROM dispatch_catalogue ORDER BY plan_id LIMIT 4097").all();
   check(results.length > 0,"catalogue_not_provisioned",503);
   check(results.length <= 4096,"catalogue_page_unavailable",503);
-  const slugs = new Set();
-  const rows = results.map(({slug,plan_id,label}) => {
-    check(valid(planPattern,slug) && valid(/^pln_[A-Za-z0-9]+$/,plan_id) && !slugs.has(slug) &&
+  const rows = results.map(({plan_id,label}) => {
+    check(valid(planPattern,plan_id) &&
       (label === null || typeof label === "string" && label.trim() && !/[\p{C}\u2028\u2029]/u.test(label)),
       "catalogue_inconsistent",503);
-    slugs.add(slug);
-    return label === null ? {slug,plan_id} : {slug,plan_id,label};
+    return label === null ? {plan_id} : {plan_id,label};
   });
   if (accept === MIME) return pageReply(rows.map(row => ({type:"plan",...row})),null);
   check(accept === "application/json","unsupported_accept",406);

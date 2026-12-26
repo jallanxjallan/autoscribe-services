@@ -3,7 +3,6 @@ import {canonical, check, encode, Fault, fields, ID, newJobId, SHA, sha256, SLUG
 
 const nowSQL = "strftime('%Y-%m-%dT%H:%M:%fZ','now')";
 export const planPattern = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
-const planIdentifierPattern = /^pln_[A-Z0-9]{16}$/;
 
 export function scope(job) {
   return {ownerId: job.owner_id, server: job.assigned_server};
@@ -43,14 +42,14 @@ export async function reserve(env, actor, request) {
   check(origin_id === actor.originId, "origin_not_authorized", 403);
   check(submission_key === await sha256(encode.encode(canonical({source_commit_sha, plan, slugs}))),
     "submission_key_mismatch");
-  const route = await env.DB.prepare("SELECT plan_id FROM dispatch_catalogue WHERE slug=?").bind(plan).first();
-  check(route && valid(planIdentifierPattern, route.plan_id), "worker_plan_not_authorized", 403);
+  const route = await env.DB.prepare("SELECT plan_id FROM dispatch_catalogue WHERE plan_id=?").bind(plan).first();
+  check(route, "worker_plan_not_authorized", 403);
   const id = newJobId();
   const ordered = canonical(slugs);
   try {
     // A single statement and its trigger reserve each slug or roll everything back.
-    await env.DB.prepare(`INSERT INTO jobs(id,owner_id,origin,commit_sha,plan,plan_id,slugs,submission_key,package_sha256)
-      VALUES(?,?,?,?,?,?,?,?,?)`).bind(id, actor.ownerId, origin_id, source_commit_sha, plan, route.plan_id, ordered, submission_key, package_sha256).run();
+    await env.DB.prepare(`INSERT INTO jobs(id,owner_id,origin,commit_sha,plan,slugs,submission_key,package_sha256)
+      VALUES(?,?,?,?,?,?,?,?)`).bind(id, actor.ownerId, origin_id, source_commit_sha, plan, ordered, submission_key, package_sha256).run();
   } catch (error) {
     const previous = await env.DB.prepare("SELECT id,package_sha256 FROM jobs WHERE owner_id=? AND submission_key=?")
       .bind(actor.ownerId, submission_key).first();

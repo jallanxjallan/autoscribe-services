@@ -28,7 +28,7 @@ export async function notify(env, job, target, send = fetch) {
     response = await send(target.url, {
       method:"POST",redirect:"manual",signal:AbortSignal.timeout(3000),
       headers:{Authorization:"Bearer "+target.token,"Content-Type":MIME,Accept:MIME},
-      body:frame({type:"input_available",job_id:job.id,owner_id:job.owner_id,plan:job.plan,plan_id:job.plan_id,
+      body:frame({type:"input_available",job_id:job.id,owner_id:job.owner_id,plan_id:job.plan,
         origin_id:job.origin,source_commit_sha:job.commit_sha,package_sha256:job.package_sha256}),
     });
   } catch {
