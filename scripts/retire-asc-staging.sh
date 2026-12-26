@@ -66,7 +66,7 @@ for unit in "${units[@]}"; do
 done
 systemctl daemon-reload
 for unit in "${units[@]}"; do
-    [[ $(systemctl show "$unit" -p LoadState --value) == masked ]]
+    [[ $(readlink "$unit_root/$unit") == /dev/null ]]
     if systemctl is-active --quiet "$unit"; then exit 1; fi
 done
 trap - ERR
