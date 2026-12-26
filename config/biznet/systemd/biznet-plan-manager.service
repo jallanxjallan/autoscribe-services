@@ -1,0 +1,16 @@
+[Unit]
+Description=Biznet Plan Manager local command service
+After=redis-server.service
+Requires=redis-server.service
+
+[Service]
+User=jeremy
+RuntimeDirectory=biznet-plan-manager
+RuntimeDirectoryMode=0755
+UMask=0077
+NoNewPrivileges=yes
+# Select a verified shared Agent release through the existing boundary pointer.
+ExecStart=/opt/autoscribe/.venv/bin/python -I -B /opt/agents/opencode-boundary/server.py
+
+[Install]
+WantedBy=multi-user.target

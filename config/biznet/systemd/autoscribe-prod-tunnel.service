@@ -1,0 +1,15 @@
+[Unit]
+Description=AutoScribe production Tunnel
+After=network-online.target
+[Service]
+Type=exec
+DynamicUser=yes
+LoadCredential=tunnel-token:/etc/autoscribe/production/cloudflared.token
+ExecStart=/opt/autoscribe/production/cloudflared tunnel --no-autoupdate run --token-file %d/tunnel-token
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+Restart=no
+[Install]
+WantedBy=multi-user.target

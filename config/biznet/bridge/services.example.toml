@@ -1,0 +1,2 @@
+[paths]
+ledger_db = "/var/lib/autoscribe/replace-with-environment/cloudflare/ledger.sqlite"

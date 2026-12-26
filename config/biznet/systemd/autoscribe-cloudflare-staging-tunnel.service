@@ -1,0 +1,15 @@
+[Unit]
+Description=AutoScribe staging Cloudflare Tunnel
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=exec
+DynamicUser=yes
+LoadCredential=tunnel-token:/etc/autoscribe/staging/cloudflared.token
+ExecStart=/opt/autoscribe/staging/cloudflare/cloudflared tunnel --no-autoupdate run --token-file %d/tunnel-token
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+Restart=no

@@ -1,0 +1,22 @@
+[Unit]
+Description=Biznet Workbench conversational agent interface
+After=network-online.target redis-server.service
+Requires=redis-server.service
+
+[Service]
+User=@WORKBENCH_OPERATOR@
+WorkingDirectory=@WORKBENCH_RELEASE@
+EnvironmentFile=@WORKBENCH_ENV_FILE@
+Environment=WORKBENCH_OPERATOR=@WORKBENCH_OPERATOR@
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=XDG_RUNTIME_DIR=/run/user/@WORKBENCH_UID@
+Environment=DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/@WORKBENCH_UID@/bus
+UMask=0077
+NoNewPrivileges=yes
+ExecStart=@WORKBENCH_PYTHON@ -I -B @WORKBENCH_RELEASE@/workbench.py
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=30
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,13 @@
+[Unit]
+Description=Validate and launch an AutoScribe staging canary job
+[Service]
+Type=exec
+ExecStart=/usr/bin/python3 -I /etc/autoscribe/staging/handoff.py
+StandardInput=socket
+StandardOutput=journal
+StandardError=journal
+NoNewPrivileges=yes
+ProtectHome=yes
+PrivateTmp=yes
+RestrictAddressFamilies=AF_UNIX
+RuntimeMaxSec=5s

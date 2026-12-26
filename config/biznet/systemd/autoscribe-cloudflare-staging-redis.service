@@ -1,0 +1,14 @@
+[Unit]
+Description=Isolated AutoScribe staging canary Redis
+[Service]
+Type=exec
+User=asc-stage-redis
+Group=asc-stage-redis
+UMask=0077
+ExecStart=/usr/bin/redis-server --bind 127.0.0.1 --port 16379 --protected-mode yes --dir /var/lib/autoscribe-staging-redis --appendonly yes
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/autoscribe-staging-redis
+Restart=no

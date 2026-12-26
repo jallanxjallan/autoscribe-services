@@ -1,0 +1,13 @@
+[Unit]
+Description=Validate and launch an AutoScribe production canary job
+[Service]
+Type=exec
+ExecStart=/usr/bin/python3 -I /etc/autoscribe/production/cloudflare/handoff.py
+StandardInput=socket
+StandardOutput=journal
+StandardError=journal
+NoNewPrivileges=yes
+ProtectHome=yes
+PrivateTmp=yes
+RestrictAddressFamilies=AF_UNIX
+RuntimeMaxSec=5s

@@ -1,0 +1,9 @@
+[Unit]
+Description=AutoScribe staging job handoff socket
+[Socket]
+ListenStream=/run/autoscribe-staging-handoff.sock
+SocketUser=root
+SocketGroup=asc-staging
+SocketMode=0660
+Accept=yes
+RemoveOnStop=yes

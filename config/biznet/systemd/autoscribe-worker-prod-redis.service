@@ -1,0 +1,16 @@
+[Unit]
+Description=Isolated AutoScribe production canary Redis
+[Service]
+Type=exec
+User=asc-prod-redis
+Group=asc-prod-redis
+UMask=0077
+ExecStart=/usr/bin/redis-server --bind 127.0.0.1 --port 16380 --protected-mode yes --dir /var/lib/autoscribe-production-redis --appendonly yes
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/autoscribe-production-redis
+Restart=no
+[Install]
+WantedBy=multi-user.target

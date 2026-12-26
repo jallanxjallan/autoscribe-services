@@ -1,0 +1,28 @@
+[Unit]
+Description=Finite AutoScribe staging Worker execution %i
+Requires=autoscribe-cloudflare-staging-redis.service
+[Service]
+Type=exec
+User=asc-staging
+Group=asc-staging
+UMask=0077
+EnvironmentFile=/etc/autoscribe/staging/cloudflare-provider.env
+Environment=AUTOSCRIBE_WORKER_BRIDGE_ENABLED=1
+Environment=AUTOSCRIBE_WORKER_BRIDGE_CONFIG=/etc/autoscribe/staging/cloudflare.yaml
+Environment=AUTOSCRIBE_DEPLOYMENT=/etc/autoscribe/staging/cloudflare-deployment.json
+Environment=AUTOSCRIBE_RELEASE_ROOT=/opt/autoscribe/staging/cloudflare
+Environment=AUTOSCRIBE_CONTROL_DB=/var/lib/autoscribe/staging/cloudflare/control.sqlite
+Environment=AUTOSCRIBE_REDIS_HOST=127.0.0.1
+Environment=AUTOSCRIBE_REDIS_PORT=16379
+Environment=AUTOSCRIBE_EXTENSION_REGISTRY=/opt/autoscribe/services/releases/qualified-5da9df069c86-0e1c5771deffdd59e852/extensions/registry.json
+Environment=TEMPLATES_ROOT=/opt/autoscribe/templates/releases/1b7ae328c9e7f11e03fbbc375badddb5efd7ad82
+Environment=EXTENSIONS_ROOT=/opt/autoscribe/extensions/releases/c84b130f4df580cf95d2d8964f8911d58030a700
+Environment=AUTOSCRIBE_PANDOC=/opt/autoscribe/production/pandoc
+LoadCredential=worker-pipeline:/etc/autoscribe/staging/cloudflare.env
+ExecStart=/opt/autoscribe/.venv/bin/python -B /opt/autoscribe/staging/cloudflare/app/bin/asc worker-bridge execute %i
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/autoscribe/staging/cloudflare
+Restart=no

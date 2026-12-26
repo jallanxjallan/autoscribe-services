@@ -1,0 +1,28 @@
+from pathlib import Path
+import runpy
+import socket
+import sys
+
+app = Path("/opt/autoscribe/staging/cloudflare/app")
+sys.path.insert(0, str(app))
+from asc import worker_bridge
+
+original_accepted = worker_bridge.accepted
+
+def launch(job_id):
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
+        connection.settimeout(2)
+        connection.connect("/run/autoscribe-staging-handoff.sock")
+        connection.sendall(job_id.encode("ascii") + b"\n")
+        with connection.makefile("rb") as stream:
+            if stream.readline(10) != b"queued\n":
+                raise OSError("Production handoff not confirmed")
+
+def accept(ledger, config, raw, authorization):
+    return original_accepted(ledger, config, raw, authorization, launch=launch)
+
+worker_bridge.accepted = accept
+worker_bridge.PORT = 8766
+entrypoint = str(app / "bin/asc")
+sys.argv = [entrypoint, "worker-bridge", "serve"]
+runpy.run_path(entrypoint, run_name="__main__")

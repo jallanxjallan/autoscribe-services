@@ -1,0 +1,6 @@
+{
+  "schema": "autoscribe.deployment.v1",
+  "server_id": "replace-with-deployment-identity",
+  "production_writes": false,
+  "services_policy": "/etc/autoscribe/replace-with-environment/services.toml"
+}

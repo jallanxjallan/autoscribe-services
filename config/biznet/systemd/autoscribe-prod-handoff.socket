@@ -1,0 +1,11 @@
+[Unit]
+Description=AutoScribe production job handoff socket
+[Socket]
+ListenStream=/run/autoscribe-prod-handoff.sock
+SocketUser=root
+SocketGroup=autoscribe-pipeline
+SocketMode=0660
+Accept=yes
+RemoveOnStop=yes
+[Install]
+WantedBy=sockets.target
