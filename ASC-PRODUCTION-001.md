@@ -33,3 +33,9 @@ production ingress listener after applying the shim when no finite job or
 handoff is active. To roll back the CLI, withdraw the exact sudo rule and
 launcher. Restore the saved ingress shim and restart ingress to roll back the
 dispatch allowlist. Rollback cannot recover job data explicitly purged.
+
+The SSH alias template is config/biznet/ssh/operator-roles.conf.in. Render it
+with the Biznet SSH endpoint and verify it against the already trusted host
+key. Enroll the ascoperator public key with restrict,pty and keep the private
+key on the operator client. Existing writer and administrator aliases retain
+their dedicated identities.

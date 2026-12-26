@@ -1,0 +1,23 @@
+Host bizjer bizadm bizasc
+    HostName @BIZNET_HOST@
+    IdentitiesOnly yes
+    IdentityAgent none
+    ForwardAgent no
+    StrictHostKeyChecking yes
+    ControlPath none
+    BatchMode yes
+    PreferredAuthentications publickey
+    PasswordAuthentication no
+    KbdInteractiveAuthentication no
+
+Host bizjer
+    User jeremy
+    IdentityFile ~/.ssh/id_ed25519_biznet
+
+Host bizadm
+    User bizadmin
+    IdentityFile ~/.ssh/id_biznet_admin
+
+Host bizasc
+    User ascoperator
+    IdentityFile ~/.ssh/id_biznet_ascoperator
