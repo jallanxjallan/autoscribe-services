@@ -114,7 +114,13 @@ export async function claimReturn(env, job, kind, output) {
   const claim = crypto.randomUUID();
   const row = await env.DB.prepare(`INSERT INTO return_attempts(job_id,claim,server,kind,response_id,response_sha256)
     SELECT id,?,assigned_server,?,?,? FROM jobs WHERE id=? AND assigned_server=? AND stage IN ('queued','running')
-      AND disposition IS NULL ON CONFLICT(job_id) DO NOTHING RETURNING claim`)
+      AND disposition IS NULL ON CONFLICT(job_id) DO UPDATE SET
+        claim=excluded.claim,phase='receiving',issue=NULL,started_at=${nowSQL}
+      WHERE return_attempts.server=excluded.server AND return_attempts.kind='result'
+        AND excluded.kind='result' AND return_attempts.phase='interrupted'
+        AND return_attempts.issue='response_end_mismatch' AND return_attempts.copies_started_at IS NULL
+        AND return_attempts.response_id=excluded.response_id
+        AND return_attempts.response_sha256=excluded.response_sha256 RETURNING claim`)
     .bind(claim,kind,output?.response_id ?? null,output?.response_sha256 ?? null,job.id,job.assigned_server).first();
   check(row?.claim === claim,"return_already_claimed_or_ineligible",409);
   return claim;
