@@ -32,6 +32,12 @@ COMMIT = re.compile(r"[0-9a-f]{40}")
 DIGEST = re.compile(r"[0-9a-f]{64}")
 SCHEMA = "biznet.source-release.v1"
 MAX_ARCHIVE_BYTES = 512 * 1024**2
+COMMON_PINS = {
+    "autoscribe-services": ("scripts/shared-runtime.json", "commit"),
+    "biznet-agent": ("plan-manager.json", "common_commit"),
+    "publish": ("typst/destination-guide/shared-runtime.json", "commit"),
+    "post": ("shared-runtime.json", "commit"),
+}
 LOCKFILES = {
     "Cargo.lock", "package-lock.json", "pnpm-lock.yaml", "yarn.lock", "uv.lock",
     "poetry.lock", "requirements.txt", "requirements-workbench.txt",
@@ -92,7 +98,7 @@ def worker(action, repository=None, revision=None):
         remote = f"git@github.com:{OWNER}/{repository}.git"
         os.environ["GIT_SSH_COMMAND"] = (
             '/usr/bin/ssh -F /dev/null -o BatchMode=yes -o StrictHostKeyChecking=yes '
-            '-o IdentitiesOnly=yes -o IdentityAgent=none -o ForwardAgent=no '
+            '-o IdentitiesOnly=yes -o IdentityAgent=none -o ForwardAgent=no -o ConnectTimeout=20 '
             '-o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$CREDENTIALS_DIRECTORY/github-hosts" '
             '-i "$CREDENTIALS_DIRECTORY/source-key"'
         )
@@ -207,6 +213,22 @@ def validate(path, destination=None):
     return lockfiles
 
 
+def declared_pins(repository, source):
+    if repository not in COMMON_PINS:
+        return {}
+    entry, field = COMMON_PINS[repository]
+    with tarfile.open(source, mode="r:") as archive:
+        member = archive.getmember(entry)
+        require(member.isfile() and member.size <= 1024**2, f"Invalid dependency declaration: {entry}")
+        with archive.extractfile(member) as stream:
+            declaration = json.load(stream)
+    if field == "commit":
+        require(declaration["repository"] == f"{OWNER}/biznet-common",
+                "Unexpected shared runtime repository")
+    name, revision = selected("biznet-common", declaration[field])
+    return {name: revision}
+
+
 def write_manifest(path, value):
     path.write_text(json.dumps(value, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
@@ -219,23 +241,35 @@ def tooling():
 
 
 def build(repository, revision, dependencies):
-    pairs = [selected(repository, revision)]
+    primary = selected(repository, revision)
+    pins = {}
     for dependency in dependencies:
         name, separator, commit = dependency.partition("=")
         require(separator, "Dependencies must use REPOSITORY=COMMIT")
-        pairs.append(selected(name, commit))
-    require(len(dict(pairs)) == len(pairs), "Duplicate source or dependency repository")
+        selected(name, commit)
+        require(name != repository and name not in pins, "Duplicate source or dependency repository")
+        pins[name] = commit
     with tempfile.TemporaryDirectory(prefix=".build-", dir=STATE) as temporary:
         stage = Path(temporary)
         sources = []
-        for name, commit in pairs:
+
+        def package(name, commit):
             artifact = stage / f"{name}.tar"
             sandbox("archive", name, commit, output=artifact)
             sources.append({"repository": canonical(name), "name": name, "commit": commit,
                             "sha256": sha(artifact), "lockfiles": validate(artifact)})
+            return artifact
+
+        declared = declared_pins(repository, package(*primary))
+        for name, commit in declared.items():
+            require(pins.get(name, commit) == commit, f"Conflicting dependency pin for {name}")
+            pins[name] = commit
+        for name, commit in sorted(pins.items()):
+            package(name, commit)
         manifest = stage / "manifest.json"
         write_manifest(manifest, {"schema": SCHEMA, "kind": "source-only", "source_dirty": False,
-                                  "builder": ACCOUNT, "build_tool": tooling(), "sources": sources})
+                                  "builder": ACCOUNT, "build_tool": tooling(), "declared_pins": declared,
+                                  "sources": sources})
         key = sha(manifest)
         bundle = STATE / key
         if not bundle.exists():
@@ -274,6 +308,10 @@ def install(repository, revision, key):
             destination = extracted / name
             destination.mkdir()
             require(validate(candidate, destination) == item["lockfiles"], "Lockfile provenance differs")
+        declared = declared_pins(repository, stage / f"{repository}.tar")
+        require(record["declared_pins"] == declared and
+                all({item["name"]: item["commit"] for item in sources}.get(name) == commit
+                    for name, commit in declared.items()), "Required GitHub dependency pin differs")
         receipt = extracted / ".biznet-provenance.json"
         write_manifest(receipt, {"build": record, "manifest_sha256": key,
                                  "installation_tool": tooling(),
@@ -295,6 +333,7 @@ def main():
     commands.add_parser("permissions")
     access = commands.add_parser("access")
     access.add_argument("repository", choices=sorted(REPOSITORIES))
+    access.add_argument("--independent", action="store_true", help="Use the installation verifier identity")
     for action in ("build", "install"):
         command = commands.add_parser(action)
         command.add_argument("repository", choices=sorted(REPOSITORIES))
@@ -313,11 +352,12 @@ def main():
     elif args.action == "install":
         install(args.repository, args.commit, args.manifest_sha256)
     else:
-        sandbox(args.action, getattr(args, "repository", None))
+        sandbox(args.action, getattr(args, "repository", None),
+                independently=getattr(args, "independent", False))
 
 
 if __name__ == "__main__":
     try:
         main()
-    except (OSError, ValueError, subprocess.CalledProcessError, tarfile.TarError) as error:
+    except (OSError, ValueError, KeyError, subprocess.CalledProcessError, tarfile.TarError) as error:
         sys.exit(str(error))

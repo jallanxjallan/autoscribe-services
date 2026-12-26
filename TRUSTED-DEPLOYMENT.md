@@ -11,10 +11,12 @@ Run the installed /usr/local/sbin/biznet-deploy through the existing
 administrative SSH route with sudo. The supported commands are:
 
 - permissions checks the transient build sandbox.
-- access REPOSITORY checks canonical main accessibility.
+- access REPOSITORY [--independent] checks canonical main accessibility.
 - build REPOSITORY FULL_COMMIT accepts zero or more --dependency REPO=FULL_COMMIT
   pins and prints the protected manifest SHA-256. Specify the complete input set
-  for the intended component. Each supplied revision must be on canonical main.
+  for the intended component. The tool reads the Biznet Common pin from Agent,
+  Services, Publish and Post and rejects any conflicting supplied pin. Each
+  selected revision must be on canonical main.
 - install REPOSITORY FULL_COMMIT MANIFEST_SHA256 independently fetches the
   authorized input set and compares artifact bytes by SHA-256 under a fresh
   dynamic identity. It installs immutable source under the existing qualified
