@@ -1,0 +1,8 @@
+add table inet asc_operator_isolation
+flush table inet asc_operator_isolation
+table inet asc_operator_isolation {
+    chain output {
+        type filter hook output priority filter; policy accept;
+        meta skuid "ascoperator" oifname "lo" tcp dport { 6379, 8767, 16380 } counter reject with tcp reset
+    }
+}
