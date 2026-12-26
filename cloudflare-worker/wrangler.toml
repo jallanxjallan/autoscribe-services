@@ -1,0 +1,19 @@
+name = "autoscribe-worker-prod"
+main = "src/index.mjs"
+compatibility_date = "2026-12-01"
+workers_dev = true
+preview_urls = false
+
+[vars]
+AUTOSCRIBE_DISPATCH_ENABLED = "true"
+AUTOSCRIBE_RESPONSE_ENABLED = "true"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "autoscribe-prod"
+database_id = "6369444e-1df3-43e9-adf2-f9c86b0be667"
+migrations_dir = "migrations"
+
+[[r2_buckets]]
+binding = "EVIDENCE"
+bucket_name = "autoscribe-prod"
