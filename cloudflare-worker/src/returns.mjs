@@ -4,17 +4,18 @@ import {canonical,check,encode,Fault,fields,frame,ID,LINE,readFrames,SHA,sha256,
 import {publishResponse} from "./storage.mjs";
 import {responseSpool,stagePrefix} from "./spool.mjs";
 
-export const RESPONSE_FIELDS = ["job_id","project_id","source_commit_sha","plan","package_sha256",
+export const RESPONSE_FIELDS = ["job_id","source_commit_sha","plan","package_sha256",
   "response_id","response_sha256","files"];
 
 export function transferIdentity(job, output) {
-  return {job_id:job.id,project_id:job.project,origin_id:job.origin,
+  return {job_id:job.id,
     response_id:output.response_id,response_sha256:output.response_sha256};
 }
 
 async function checkedManifest(job, value) {
-  check(fields(value,RESPONSE_FIELDS) && value.job_id === job.id && value.project_id === job.project &&
-    value.source_commit_sha === job.commit_sha && value.plan === job.plan && value.package_sha256 === job.package_sha256 &&
+  check(fields(value,RESPONSE_FIELDS) && value.job_id === job.id &&
+    value.source_commit_sha === job.commit_sha && value.plan === job.plan &&
+    value.package_sha256 === job.package_sha256 &&
     valid(ID,value.response_id) && valid(SHA,value.response_sha256),"response_identity_mismatch");
   const slugs = JSON.parse(job.slugs);
   check(Array.isArray(value.files) && value.files.length === slugs.length && value.files.every((file,i)=>
@@ -55,11 +56,10 @@ export async function pipelineReturn(request, env, actor, id, ctx) {
       if (!(error instanceof Fault) || error.status !== 403) throw error;
       throw new Fault(404,"job_not_found");
     }
-    const keys = ["type","job_id","project_id","origin_id",success ? "manifest" : "failure_code"];
+    const keys = ["type","job_id","origin_id",success ? "manifest" : "failure_code"];
     if (!success) keys.push("source_commit_sha","plan","package_sha256");
     if (Object.hasOwn(value,"runtime_redis_id")) keys.push("runtime_redis_id");
-    check(fields(value,keys) && value.job_id === job.id && value.project_id === job.project &&
-      value.origin_id === job.origin,"return_identity_mismatch");
+    check(fields(value,keys) && value.job_id === job.id && value.origin_id === job.origin,"return_identity_mismatch");
     const runtime = value.runtime_redis_id;
     check(runtime === undefined || typeof runtime === "string" && runtime.length > 0 && runtime.isWellFormed() &&
       encode.encode(runtime).length <= 512,"invalid_runtime_id");

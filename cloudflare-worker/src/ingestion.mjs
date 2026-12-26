@@ -1,12 +1,15 @@
 import {claimNotification, claimUpload, configuredServer, finishNotification, sealUpload, uploadIssue} from "./register.mjs";
 import {finishInput, storeInputRecord, uploadContext} from "./storage.mjs";
-import {check, Fault, frame, ID, MIME, readFrames, UUID, valid} from "./protocol.mjs";
+import {check, Fault, frame, ID, MIME, readFrames, ULID, valid} from "./protocol.mjs";
 
-function destination(env, project) {
+function destination(env) {
   let target, url;
   try {
-    const targets = JSON.parse(env.AUTOSCRIBE_NOTIFICATION_TARGETS);
-    target = Object.hasOwn(targets,project) ? targets[project] : null;
+    const configured = Object.values(JSON.parse(env.AUTOSCRIBE_NOTIFICATION_TARGETS));
+    const candidates = configured.filter(item => item?.server === "biznet-prod" &&
+      item.url === "https://asc.jeremyallan.com/autoscribe/worker/v1/input-available");
+    if (candidates.length !== 1) throw new Error("Ambiguous production target");
+    [target] = candidates;
     url = new URL(target?.url);
   } catch {
     throw new Fault(503,"notification_target_unconfigured");
@@ -25,7 +28,7 @@ export async function notify(env, job, target, send = fetch) {
     response = await send(target.url, {
       method:"POST",redirect:"manual",signal:AbortSignal.timeout(3000),
       headers:{Authorization:"Bearer "+target.token,"Content-Type":MIME,Accept:MIME},
-      body:frame({type:"input_available",job_id:job.id,project_id:job.project,
+      body:frame({type:"input_available",job_id:job.id,owner_id:job.owner_id,plan:job.plan,plan_id:job.plan_id,
         origin_id:job.origin,source_commit_sha:job.commit_sha,package_sha256:job.package_sha256}),
     });
   } catch {
@@ -45,7 +48,7 @@ export async function ingest(request, env, actor, ctx) {
     let input;
     for await (const record of readFrames(request)) {
       if (!input) {
-        check(record.value.type === "manifest" && valid(UUID,record.value.job_id),"expected_manifest");
+        check(record.value.type === "manifest" && valid(ULID,record.value.job_id),"expected_manifest");
         job = await claimUpload(env,actor,record.value.job_id,record.value);
         input = uploadContext(job);
       }
@@ -59,7 +62,7 @@ export async function ingest(request, env, actor, ctx) {
       let sealed = false;
       try {
         await finishInput(env,input);
-        const target = destination(env,job.project);
+        const target = destination(env);
         await sealUpload(env,job,input.ordinal,target.server);
         sealed = true;
         await notify(env,job,target);

@@ -1,11 +1,10 @@
-import {clientControl,check,fields,ID,MIME,reply,SHA,UUID,valid} from "./protocol.mjs";
+import {clientControl,check,fields,ID,MIME,reply,SHA,ULID,valid} from "./protocol.mjs";
 import {markDelivery} from "./register.mjs";
 import {readResponse,removeDisposedPending} from "./storage.mjs";
 
 function identity(value, type) {
-  check(fields(value,["type","job_id","project_id","origin_id","response_id","response_sha256"]) &&
-    value.type === type && valid(UUID,value.job_id) && valid(ID,value.project_id) &&
-    valid(ID,value.origin_id) && valid(ID,value.response_id) && valid(SHA,value.response_sha256),
+  check(fields(value,["type","job_id","response_id","response_sha256"]) &&
+    value.type === type && valid(ULID,value.job_id) && valid(ID,value.response_id) && valid(SHA,value.response_sha256),
     "invalid_response_identity");
 }
 

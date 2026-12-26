@@ -162,9 +162,10 @@ export async function publishResponse(env, job, claim, artifact) {
   const id = job.id;
   check(job.disposition === null && ["queued","running"].includes(job.stage), "response_state_conflict", 409);
   const m = artifact.manifest;
-  check(fields(m, ["job_id","project_id","source_commit_sha","plan","package_sha256",
-    "response_id","response_sha256","files"]) && m.job_id === id && m.project_id === job.project &&
-    m.source_commit_sha === job.commit_sha && m.plan === job.plan && m.package_sha256 === job.package_sha256 &&
+  check(fields(m, ["job_id","source_commit_sha","plan","package_sha256",
+    "response_id","response_sha256","files"]) && m.job_id === id &&
+    m.source_commit_sha === job.commit_sha && m.plan === job.plan &&
+    m.package_sha256 === job.package_sha256 &&
     valid(ID, m.response_id) && valid(SHA, m.response_sha256), "response_identity_mismatch");
   const slugs = JSON.parse(job.slugs);
   check(Array.isArray(m.files) && m.files.length === slugs.length && m.files.every((file,i) =>
@@ -194,7 +195,6 @@ export async function readResponse(env, actor, id, copy, identity, operation = "
   const key = responseKey(id, copy);
   if (operation === "fetch") {
     check(copy === "pending" && job.disposition === null && job.stage === "ready" &&
-      identity?.project_id === job.project && identity?.origin_id === job.origin &&
       identity?.response_id === row.response_id && identity?.response_sha256 === row.response_sha256,
     "response_not_available", 404);
   }

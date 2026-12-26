@@ -7,7 +7,7 @@ import pwd
 import sqlite3
 import subprocess
 import sys
-import uuid
+import re
 
 LEDGER = Path("/var/lib/autoscribe/production/cloudflare/ledger.sqlite")
 PYTHON = "/opt/autoscribe/.venv/bin/python"
@@ -32,12 +32,9 @@ def command(arguments):
     if len(arguments) == 2 and arguments[0] == "list" and arguments[1] in FILTERS:
         return "list", arguments[1]
     if len(arguments) == 2 and arguments[0] == "inspect":
-        try:
-            job = uuid.UUID(arguments[1])
-        except ValueError:
-            raise ValueError("invalid_job_id") from None
-        if job.version == 4 and str(job) == arguments[1]:
-            return "inspect", str(job)
+        if re.fullmatch(r"[0-7][0-9A-HJKMNP-TV-Z]{25}", arguments[1]):
+            return "inspect", arguments[1]
+        raise ValueError("invalid_job_id")
     if arguments and arguments[0] == "export":
         raise ValueError("export_not_supported")
     raise ValueError("unsupported_command")

@@ -55,7 +55,7 @@ export async function inspect(env, actor, id, url) {
   }
   const eventPage = events.results.slice(0,25);
   const nextSlot = start + inputs.length;
-  return {type:"inspection", job_id:id, project_id:job.project, origin_id:job.origin, source_commit_sha:job.commit_sha,
+  return {type:"inspection", job_id:id, origin_id:job.origin, source_commit_sha:job.commit_sha,
     plan:job.plan, submission_key:job.submission_key, package_sha256:job.package_sha256, reserved_at:job.created_at,
     state:job.stage, disposition:job.disposition, disposition_at:job.disposition_at,
     failure_code:job.failure_code, assigned_server:job.assigned_server, runtime_redis_id:job.runtime_redis_id,

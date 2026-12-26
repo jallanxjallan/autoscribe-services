@@ -1,15 +1,16 @@
 import {authorize} from "./auth.mjs";
-import {canonical, check, encode, Fault, fields, ID, SHA, sha256, SLUG, UUID, valid} from "./protocol.mjs";
+import {canonical, check, encode, Fault, fields, ID, newJobId, SHA, sha256, SLUG, ULID, valid} from "./protocol.mjs";
 
 const nowSQL = "strftime('%Y-%m-%dT%H:%M:%fZ','now')";
 export const planPattern = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
+const planIdentifierPattern = /^pln_[A-Z0-9]{16}$/;
 
 export function scope(job) {
-  return {project: job.project, origin: job.origin, server: job.assigned_server};
+  return {ownerId: job.owner_id, server: job.assigned_server};
 }
 
 export async function jobFor(env, actor, operation, id) {
-  check(valid(UUID, id), "job_not_found", 404);
+  check(valid(ULID, id), "job_not_found", 404);
   const job = await env.DB.prepare("SELECT * FROM jobs WHERE id=?").bind(id).first();
   if (!job) throw new Fault(404, "job_not_found");
   for (const candidate of Array.isArray(operation) ? operation : [operation]) {
@@ -24,38 +25,40 @@ export async function jobFor(env, actor, operation, id) {
 }
 
 export function manifest(job) {
-  return {project_id: job.project, source_commit_sha: job.commit_sha, plan: job.plan,
+  return {source_commit_sha: job.commit_sha, plan: job.plan,
     submission_key: job.submission_key, files: JSON.parse(job.slugs).map(slug => ({slug, body: slug + ".md"}))};
 }
 
 export async function reserve(env, actor, request) {
-  const keys = ["type", "origin_id", "project_id", "source_commit_sha", "plan", "slugs", "submission_key", "package_sha256"];
-  check(fields(request, keys) && request.type === "handshake" && valid(ID, request.project_id) &&
-    valid(ID, request.origin_id) && valid(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/, request.source_commit_sha) &&
-    valid(planPattern, request.plan) && valid(SHA, request.submission_key) && valid(SHA, request.package_sha256) &&
+  const keys = ["type", "origin_id", "source_commit_sha", "plan", "slugs", "submission_key", "package_sha256"];
+  check(fields(request, keys) && request.type === "handshake" && valid(ID, request.origin_id) &&
+    valid(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/, request.source_commit_sha) &&
+    valid(planPattern, request.plan) &&
+    valid(SHA, request.submission_key) && valid(SHA, request.package_sha256) &&
     Array.isArray(request.slugs) && request.slugs.length > 0 && request.slugs.every(s => valid(SLUG, s)) &&
     new Set(request.slugs).size === request.slugs.length, "invalid_reservation");
-  const {project_id, origin_id, source_commit_sha, plan, slugs, submission_key, package_sha256} = request;
-  authorize(actor, "reserve", {project: project_id, origin: origin_id});
-  const registered = await env.DB.prepare("SELECT 1 AS present FROM dispatch_catalogue WHERE project=? AND slug=?")
-    .bind(project_id,plan).first();
-  check(registered,"plan_not_authorized",403);
-  check(submission_key === await sha256(encode.encode(canonical({project_id, source_commit_sha, plan, slugs}))),
+  const {origin_id, source_commit_sha, plan, slugs, submission_key, package_sha256} = request;
+  check(actor.ownerId, "owner_not_configured", 503);
+  authorize(actor, "reserve", {ownerId: actor.ownerId});
+  check(origin_id === actor.originId, "origin_not_authorized", 403);
+  check(submission_key === await sha256(encode.encode(canonical({source_commit_sha, plan, slugs}))),
     "submission_key_mismatch");
-  const id = crypto.randomUUID();
+  const route = await env.DB.prepare("SELECT plan_id FROM dispatch_catalogue WHERE slug=?").bind(plan).first();
+  check(route && valid(planIdentifierPattern, route.plan_id), "worker_plan_not_authorized", 403);
+  const id = newJobId();
   const ordered = canonical(slugs);
   try {
     // A single statement and its trigger reserve each slug or roll everything back.
-    await env.DB.prepare(`INSERT INTO jobs(id,project,origin,commit_sha,plan,slugs,submission_key,package_sha256)
-      VALUES(?,?,?,?,?,?,?,?)`).bind(id, project_id, origin_id, source_commit_sha, plan, ordered, submission_key, package_sha256).run();
+    await env.DB.prepare(`INSERT INTO jobs(id,owner_id,origin,commit_sha,plan,plan_id,slugs,submission_key,package_sha256)
+      VALUES(?,?,?,?,?,?,?,?,?)`).bind(id, actor.ownerId, origin_id, source_commit_sha, plan, route.plan_id, ordered, submission_key, package_sha256).run();
   } catch (error) {
-    const previous = await env.DB.prepare("SELECT id,package_sha256 FROM jobs WHERE project=? AND origin=? AND submission_key=?")
-      .bind(project_id, origin_id, submission_key).first();
+    const previous = await env.DB.prepare("SELECT id,package_sha256 FROM jobs WHERE owner_id=? AND submission_key=?")
+      .bind(actor.ownerId, submission_key).first();
     if (previous) throw new Fault(409,
       previous.package_sha256 === package_sha256 ? "existing_reservation" : "submission_digest_conflict",
       {job_id:previous.id});
     const active = await env.DB.prepare(`SELECT 1 AS present FROM active_slugs
-      WHERE project=? AND slug IN (SELECT value FROM json_each(?)) LIMIT 1`).bind(project_id, ordered).first();
+      WHERE owner_id=? AND slug IN (SELECT value FROM json_each(?)) LIMIT 1`).bind(actor.ownerId, ordered).first();
     if (active) throw new Fault(409, "slug_reserved");
     throw error;
   }
@@ -141,8 +144,8 @@ export async function recordFailure(env, job, claim, code) {
 
 export async function markDelivery(env, actor, notice) {
   const job = await jobFor(env, actor, "deliver", notice.job_id);
-  check(fields(notice, ["type","job_id","project_id","origin_id","response_id","response_sha256"]) &&
-    notice.type === "delivery_notice" && notice.project_id === job.project && notice.origin_id === job.origin &&
+  check(fields(notice, ["type","job_id","response_id","response_sha256"]) &&
+    notice.type === "delivery_notice" &&
     valid(ID, notice.response_id) && valid(SHA, notice.response_sha256), "invalid_delivery");
   const changed = await env.DB.prepare(`UPDATE jobs SET disposition='delivered',disposition_at=${nowSQL},disposition_actor=?
     WHERE id=? AND stage='ready' AND disposition IS NULL AND EXISTS(SELECT 1 FROM responses
@@ -175,17 +178,17 @@ export async function closeStale(env, actor, id) {
   check(row, "close_conflict", 409);
 }
 
-export async function housekeeping(env, actor, project) {
-  check(valid(ID,project), "invalid_project");
-  authorize(actor,"housekeeping",{project});
+export async function housekeeping(env, actor) {
+  check(actor.ownerId, "owner_not_configured", 503);
+  authorize(actor,"housekeeping",{ownerId:actor.ownerId});
   const cutoff = new Date(Date.now() - 90 * 86400000).toISOString();
   const result = await env.DB.prepare(`DELETE FROM jobs WHERE id IN (SELECT j.id FROM jobs j
-    WHERE j.project=? AND j.disposition_at<=? AND NOT EXISTS (SELECT 1 FROM responses r WHERE r.job_id=j.id
-      AND r.pending_removed_at IS NULL) ORDER BY j.disposition_at,j.id LIMIT 25)`).bind(project, cutoff).run();
+    WHERE j.owner_id=? AND j.disposition_at<=? AND NOT EXISTS (SELECT 1 FROM responses r WHERE r.job_id=j.id
+      AND r.pending_removed_at IS NULL) ORDER BY j.disposition_at,j.id LIMIT 25)`).bind(actor.ownerId, cutoff).run();
   const cursorCutoff = new Date(Date.now() - 6*60*1000).toISOString();
   await env.DB.prepare(`DELETE FROM public_job_identity WHERE id IN (
     SELECT v.job_id FROM public_job_version v JOIN public_job_identity i ON i.id=v.job_id
-    WHERE i.project=? AND v.deleted_at<=? ORDER BY v.deleted_at LIMIT 25)`).bind(project,cursorCutoff).run();
+    WHERE i.owner_id=? AND v.deleted_at<=? ORDER BY v.deleted_at LIMIT 25)`).bind(actor.ownerId,cursorCutoff).run();
   return result.meta.changes;
 }
 

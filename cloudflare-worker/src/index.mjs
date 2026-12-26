@@ -1,5 +1,5 @@
 import {authenticate} from "./auth.mjs";
-import {check, clientControl, control, Fault, fields, ID, MIME, reply, UUID, valid} from "./protocol.mjs";
+import {check, clientControl, control, Fault, fields, ID, MIME, reply, ULID, valid} from "./protocol.mjs";
 import {collect, lookup, plans, snapshot} from "./discovery.mjs";
 import {deliveryNotice, fetchResponse} from "./delivery.mjs";
 import {cleanupStaging, pipelineReturn} from "./returns.mjs";
@@ -50,12 +50,12 @@ async function route(request, env, ctx) {
   check(path[0] === "operator" && actor.role === "operator", "route_not_found", 404);
   if (request.method === "POST" && path.length === 2 && path[1] === "housekeeping") {
     const value = await control(request);
-    check(fields(value, ["type","project_id"]) && value.type === "housekeeping" && valid(ID,value.project_id), "invalid_housekeeping");
-    return reply({type:"housekeeping", deleted:await housekeeping(env, actor, value.project_id)});
+    check(fields(value, ["type"]) && value.type === "housekeeping", "invalid_housekeeping");
+    return reply({type:"housekeeping", deleted:await housekeeping(env, actor)});
   }
 
   const id = path[2];
-  check(path[1] === "jobs" && valid(UUID,id), "route_not_found", 404);
+  check(path[1] === "jobs" && valid(ULID,id), "route_not_found", 404);
   if (request.method === "GET") {
     if (path.length === 3) return reply(await inspect(env,actor,id,url));
     if (path.length === 5 && path[3] === "objects") {

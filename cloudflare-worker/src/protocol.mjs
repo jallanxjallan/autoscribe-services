@@ -3,6 +3,24 @@ export const PAGE = 4 * 1024 * 1024;
 export const LINE = 8 * 1024 * 1024;
 export const TRANSFER = 64 * 1024 * 1024;
 export const ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+const CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+export const ULID = /^[0-7][0-9A-HJKMNP-TV-Z]{25}$/;
+
+// Encode the 48-bit millisecond timestamp and 80 bits from Web Crypto.
+export function newJobId() {
+  let value = BigInt(Date.now());
+  if (value < 0n || value >= (1n << 48n)) throw new RangeError("ULID timestamp out of range");
+  for (const byte of crypto.getRandomValues(new Uint8Array(10))) {
+    value = (value << 8n) | BigInt(byte);
+  }
+  let encoded = "";
+  for (let index = 0; index < 26; index++) {
+    encoded = CROCKFORD[Number(value & 31n)] + encoded;
+    value >>= 5n;
+  }
+  return encoded;
+}
+
 export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 export const SHA = /^[0-9a-f]{64}$/;
 export const SLUG = /^[a-z]{3}_[0-9A-HJKMNP-TV-Z]{16}$/;
