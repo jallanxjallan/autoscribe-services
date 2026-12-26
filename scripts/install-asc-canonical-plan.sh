@@ -38,8 +38,9 @@ with closing(sqlite3.connect(state / 'control.sqlite')) as db:
         db.execute('PRAGMA defer_foreign_keys=ON')
         assert db.execute('UPDATE plans SET id=? WHERE id=?', (new, old)).rowcount == 1
         assert db.execute('UPDATE plan_steps SET plan_id=? WHERE plan_id=?', (new, old)).rowcount > 0
+        db.execute("DELETE FROM plans WHERE id <> ?", (new,))
         assert not db.execute('PRAGMA foreign_key_check').fetchone()
-    print('Renamed production Control plan and preserved all plan definitions')
+    print('Published only book-mechanical-proofreading in the production Control snapshot')
 PY
 for name in "${files[@]}"; do
     cp -a "$application/$name" "$backup/$name"
