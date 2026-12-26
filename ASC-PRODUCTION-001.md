@@ -25,3 +25,11 @@ and staging Worker job stores and identified historical staging job backup.
 It preserves schemas, catalogue databases, source and configuration. It does
 not contact Cloudflare or clear shared Redis. Run only with explicit authorization
 for both environments.
+
+Install the source release with biznet-deploy, then run
+scripts/install-asc-operator.sh as root from that release. The installer saves
+the former ingress shim and prints its rollback directory. Restart only the
+production ingress listener after applying the shim when no finite job or
+handoff is active. To roll back the CLI, withdraw the exact sudo rule and
+launcher. Restore the saved ingress shim and restart ingress to roll back the
+dispatch allowlist. Rollback cannot recover job data explicitly purged.
