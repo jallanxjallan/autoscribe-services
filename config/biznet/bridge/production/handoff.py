@@ -6,10 +6,13 @@ import subprocess
 import sys
 
 SOCKET_TIMEOUT = 2
+CONFIG = "/etc/autoscribe/production/cloudflare/bridge.json"
 LEDGER = "file:/var/lib/autoscribe/production/cloudflare/ledger.sqlite?mode=ro"
 CHECK_CLAIM = """
 import json, sqlite3, sys
-uri, job_id = sys.argv[1:]
+uri, config_path, job_id = sys.argv[1:]
+with open(config_path, encoding='utf-8') as stream:
+    routes = json.load(stream)['projects']
 with sqlite3.connect(uri, uri=True, timeout=0.25) as db:
     row = db.execute(
         "SELECT metadata FROM client_submissions WHERE dispatch_id=? AND location=? "
@@ -19,9 +22,9 @@ with sqlite3.connect(uri, uri=True, timeout=0.25) as db:
 if not row:
     sys.exit(1)
 notice = json.loads(row[0])['notice']
-sys.exit(0 if notice['job_id'] == job_id
-         and notice['project_id'] == 'autoscribe-production-canary'
-         and notice['origin_id'] == 'dispatch-production' else 1)
+route = routes.get(notice['project_id'])
+sys.exit(0 if notice['job_id'] == job_id and isinstance(route, dict)
+         and notice['origin_id'] in route['origins'] else 1)
 """
 
 peer = pwd.getpwnam("autoscribe-pipeline")
@@ -42,13 +45,13 @@ with socket.socket(fileno=0) as connection:
         sys.exit("Invalid handoff identity")
     job_id = request[:-1].decode("ascii")
     claim = subprocess.run(
-        ["/usr/bin/python3", "-I", "-c", CHECK_CLAIM, LEDGER, job_id],
+        ["/usr/bin/python3", "-I", "-c", CHECK_CLAIM, LEDGER, CONFIG, job_id],
         user=peer.pw_uid, group=peer.pw_gid, extra_groups=[],
         timeout=1, check=False,
     )
     if claim.returncode:
         connection.sendall(b"rejected\n")
-        sys.exit("No eligible production canary claim")
+        sys.exit("No eligible production Dispatch claim")
     subprocess.run(
         ["/usr/bin/systemctl", "start", "--no-block",
          f"autoscribe-worker-prod-job@{job_id}.service"],

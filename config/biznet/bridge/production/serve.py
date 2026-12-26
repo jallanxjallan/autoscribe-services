@@ -8,22 +8,7 @@ sys.path.insert(0, str(app))
 from asc import worker_bridge
 
 original_accepted = worker_bridge.accepted
-original_project = worker_bridge.Configuration.project
-DISPATCH_PROJECT = "autoscribe-production-canary"
-DISPATCH_ORIGIN = "dispatch-production"
 
-
-def dispatch_project(configuration, notice):
-    # The existing Dispatch proof is the authenticated project/origin binding.
-    # The worker wire separately enforces commit identity and slug-named Markdown.
-    worker_bridge.require(
-        (notice["project_id"], notice["origin_id"]) == (DISPATCH_PROJECT, DISPATCH_ORIGIN),
-        "ingress_not_authorized",
-    )
-    return original_project(configuration, notice)
-
-
-worker_bridge.Configuration.project = dispatch_project
 
 def launch(job_id):
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
