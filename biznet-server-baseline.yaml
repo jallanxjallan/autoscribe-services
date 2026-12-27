@@ -73,17 +73,15 @@
     },
     {
       "name": "Workbench",
-      "purpose": "Conversational agent and registered capability execution",
-      "classification": "ACTIVE",
+      "purpose": "Retained conversational interface for historical recovery",
+      "classification": "RETIRED",
       "owner": "Workbench",
       "source_repository": "https://github.com/jallanxjallan/biznet-agent",
       "required_paths": [
         "/opt/agents/releases",
         "/home/jeremy/.local/bin/deploy-agent"
       ],
-      "services": [
-        "biznet-workbench.service"
-      ],
+      "services": [],
       "persistent_data": [
         "Redis agent:*",
         "/home/jeremy/.config/autoscribe/credentials.env"
@@ -95,7 +93,7 @@
     },
     {
       "name": "Plan Manager",
-      "purpose": "Local plan/catalogue command service",
+      "purpose": "Standalone conversational plan and step definition service",
       "classification": "ACTIVE",
       "owner": "Plan Manager",
       "source_repository": "https://github.com/jallanxjallan/biznet-agent",
@@ -110,7 +108,7 @@
       ],
       "transient_data": [],
       "retention": "active, verified predecessor and live dependency closure",
-      "deployment": "Select a verified shared Agent release through /opt/agents/opencode-boundary; read-only capabilities and catalogue acceptance; no standalone package or environment",
+      "deployment": "Select a verified immutable Plan Manager release through /opt/agents/opencode-boundary with its pinned Common and production registry binding",
       "recovery": "existing owning application interface; no synthetic job required"
     },
     {
@@ -278,6 +276,7 @@
       "post",
       "templates",
       "extensions",
+      "control",
       "model-management",
       "app"
     ],

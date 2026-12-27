@@ -1,6 +1,6 @@
 [Unit]
 Description=Biznet Plan Manager local command service
-After=redis-server.service
+After=network-online.target redis-server.service
 Requires=redis-server.service
 
 [Service]
@@ -9,7 +9,10 @@ RuntimeDirectory=biznet-plan-manager
 RuntimeDirectoryMode=0755
 UMask=0077
 NoNewPrivileges=yes
-# Select a verified shared Agent release through the existing boundary pointer.
+EnvironmentFile=/home/jeremy/.config/autoscribe/credentials.env
+Environment=AUTOSCRIBE_CREDENTIAL_FILE=/home/jeremy/.config/autoscribe/credentials.env
+Environment=AUTOSCRIBE_GIT_ADAPTER=/home/jeremy/.local/bin/git.py
+# The stable boundary selects the immutable Plan Manager release.
 ExecStart=/opt/autoscribe/.venv/bin/python -I -B /opt/agents/opencode-boundary/server.py
 
 [Install]
