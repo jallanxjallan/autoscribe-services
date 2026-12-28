@@ -127,7 +127,13 @@ fn validate_instruction_identity(identity: &str, scope: &str) -> Result<()> {
 }
 
 fn validate_plan_identity(identity: &str) -> Result<()> {
-    validate_prefixed_identity(identity, "pln_", "plan")
+    if identity.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
+        && identity.split('-').all(|part| !part.is_empty()
+            && part.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())) {
+        Ok(())
+    } else {
+        bail!("invalid canonical plan ID: {identity}")
+    }
 }
 
 fn resolve_commit(repo: &Path, commit: &str) -> Result<String> {
@@ -423,6 +429,9 @@ fn parse_plan_record(path: &str, text: String, commit: &str) -> Result<ReusableP
 
     let id = required_string(map, "identity").with_context(|| path.to_string())?;
     validate_plan_identity(&id).with_context(|| path.to_string())?;
+    if path != format!("plans/{id}.json") || map.get("name_key").is_some_and(|v| v.as_str() != Some(id.as_str())) {
+        bail!("plan slug mismatch in {path}");
+    }
     let label = required_string(map, "title").with_context(|| path.to_string())?;
     let description = optional_string(map, "description")
         .with_context(|| path.to_string())?
@@ -859,7 +868,7 @@ mod tests {
         validate_instruction_identity("tsk_T3W8N5R7C2M9X6QK", "task").unwrap();
         assert!(validate_instruction_identity("spc_T3W8N5R7C2M9X6QK", "task").is_err());
 
-        validate_plan_identity("pln_P7M4Q9V2X6C8B3RN").unwrap();
+        validate_plan_identity("book-mechanical-proofreading").unwrap();
         assert!(validate_plan_identity("plan.example").is_err());
     }
 

@@ -86,7 +86,10 @@ fn list_plans(db_path: &PathBuf) -> Result<Vec<Plan>> {
     let mut plans = Vec::new();
     for row in rows {
         let plan = row?;
-        if !plan.id.starts_with("pln_") {
+        let identity = &plan.id;
+        if !(identity.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
+        && identity.split('-').all(|part| !part.is_empty()
+            && part.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit()))) {
             bail!("control DB contains invalid plan identity: {}", plan.id);
         }
         plans.push(plan);

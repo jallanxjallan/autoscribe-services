@@ -1,4 +1,4 @@
-import {claimNotification, claimUpload, configuredServer, finishNotification, sealUpload, uploadIssue} from "./register.mjs";
+import {claimNotification, claimUpload, executionPlan, configuredServer, finishNotification, sealUpload, uploadIssue} from "./register.mjs";
 import {finishInput, storeInputRecord, uploadContext} from "./storage.mjs";
 import {check, Fault, frame, ID, MIME, readFrames, ULID, valid} from "./protocol.mjs";
 
@@ -22,13 +22,14 @@ function destination(env) {
 }
 
 export async function notify(env, job, target, send = fetch) {
+  const route = await executionPlan(env,job.plan);
   if (!await claimNotification(env,job,target.server)) return;
   let response;
   try {
     response = await send(target.url, {
       method:"POST",redirect:"manual",signal:AbortSignal.timeout(3000),
       headers:{Authorization:"Bearer "+target.token,"Content-Type":MIME,Accept:MIME},
-      body:frame({type:"input_available",job_id:job.id,owner_id:job.owner_id,plan_id:job.plan,
+      body:frame({type:"input_available",job_id:job.id,owner_id:job.owner_id,plan_id:route.plan_id,control_revision:route.control_revision,
         origin_id:job.origin,source_commit_sha:job.commit_sha,package_sha256:job.package_sha256}),
     });
   } catch {

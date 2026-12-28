@@ -4,6 +4,13 @@ import {canonical, check, encode, Fault, fields, ID, newJobId, SHA, sha256, SLUG
 const nowSQL = "strftime('%Y-%m-%dT%H:%M:%fZ','now')";
 export const planPattern = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
 
+export async function executionPlan(env, plan) {
+  const route = await env.DB.prepare("SELECT plan_id,control_revision FROM dispatch_catalogue WHERE plan_id=?").bind(plan).first();
+  check(route && route.plan_id === plan && valid(planPattern,plan), "worker_plan_not_authorized", 403);
+  check(valid(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/,route.control_revision), "catalogue_inconsistent", 503);
+  return route;
+}
+
 export function scope(job) {
   return {ownerId: job.owner_id, server: job.assigned_server};
 }
@@ -42,8 +49,7 @@ export async function reserve(env, actor, request) {
   check(origin_id === actor.originId, "origin_not_authorized", 403);
   check(submission_key === await sha256(encode.encode(canonical({source_commit_sha, plan, slugs}))),
     "submission_key_mismatch");
-  const route = await env.DB.prepare("SELECT plan_id FROM dispatch_catalogue WHERE plan_id=?").bind(plan).first();
-  check(route, "worker_plan_not_authorized", 403);
+  await executionPlan(env, plan);
   const id = newJobId();
   const ordered = canonical(slugs);
   try {
