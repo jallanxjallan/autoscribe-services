@@ -29,8 +29,10 @@ root, config = map(Path, sys.argv[1:])
 for name in ("serve.py", "handoff.py"):
     path = root / name
     compile(path.read_bytes(), str(path), "exec")
-projects = json.loads(config.read_text())["projects"]
-assert projects and all(rule["origins"] and rule["ingress_credential"] and rule["plans"] for rule in projects.values())
+bridge = json.loads(config.read_text())
+assert set(bridge) == {"worker_origin", "worker_credential", "spool", "ingress_credential"}
+assert all(isinstance(value, str) and value for value in bridge.values())
+
 PY
 backup=$(mktemp -d /root/ASC-PRODUCTION-002.routing.XXXXXXXX)
 cp -a "$target"/{serve,handoff}.py "$backup/"
