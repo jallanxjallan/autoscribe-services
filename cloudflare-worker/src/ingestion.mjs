@@ -1,4 +1,5 @@
-import {claimNotification, claimUpload, executionPlan, configuredServer, finishNotification, sealUpload, uploadIssue} from "./register.mjs";
+import {admit} from "./snapshot.mjs";
+import {claimNotification, claimUpload, configuredServer, finishNotification, sealUpload, uploadIssue} from "./register.mjs";
 import {finishInput, storeInputRecord, uploadContext} from "./storage.mjs";
 import {check, Fault, frame, ID, MIME, readFrames, ULID, valid} from "./protocol.mjs";
 
@@ -22,18 +23,32 @@ function destination(env) {
 }
 
 export async function notify(env, job, target, send = fetch) {
-  const route = job.control_revision === null
-    ? await executionPlan(env,job.plan)
-    : {plan_id:job.plan,control_revision:job.control_revision};
+  const route = {plan_id:job.plan,control_revision:job.control_revision};
+  const slugs = JSON.parse(job.slugs);
+  const routes = job.record_plans ? JSON.parse(job.record_plans) : slugs.map(()=>job.plan);
   if (!await claimNotification(env,job,target.server)) return;
   let response;
   try {
-    response = await send(target.url, {
-      method:"POST",redirect:"manual",signal:AbortSignal.timeout(3000),
+    const groups = [];
+    for (const plan of new Set(routes)) {
+      const binding = await admit(env,{...job,plan},target,send);
+      groups.push({...binding,plan_id:plan,slugs:slugs.filter((_,i)=>routes[i]===plan)});
+    }
+    const options = {
+      method:"POST",redirect:"manual",
       headers:{Authorization:"Bearer "+target.token,"Content-Type":MIME,Accept:MIME},
-      body:frame({type:"input_available",job_id:job.id,owner_id:job.owner_id,plan_id:route.plan_id,control_revision:route.control_revision,
+      body:frame({groups,type:"input_available",job_id:job.id,owner_id:job.owner_id,plan_id:route.plan_id,control_revision:route.control_revision,
         origin_id:job.origin,source_commit_sha:job.commit_sha,package_sha256:job.package_sha256}),
-    });
+    };
+    for (let attempt=0; attempt<2; attempt++) {
+      try {
+        response = await send(target.url, {...options,signal:AbortSignal.timeout(15000)});
+        if (response.status < 500 || attempt) break;
+        await response.body?.cancel();
+      } catch (error) {
+        if (attempt) throw error;
+      }
+    }
   } catch {
     await finishNotification(env,job,target.server,"transport_error",null);
     return;

@@ -37,6 +37,13 @@ export function manifest(job) {
 
 export async function reserve(env, actor, request) {
   const keys = ["type", "origin_id", "source_commit_sha", "plan", "slugs", "submission_key", "package_sha256"];
+  const routes = request.record_plans;
+  if (routes !== undefined) {
+    keys.push("record_plans");
+    check(Array.isArray(routes) && routes.length === request.slugs?.length &&
+      routes[0] === request.plan && routes.every(p=>valid(planPattern,p)) &&
+      new Set(routes).size > 1 && new Set(routes).size <= 128, "invalid_record_plans");
+  }
   check(fields(request, keys) && request.type === "handshake" && valid(ID, request.origin_id) &&
     valid(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/, request.source_commit_sha) &&
     valid(planPattern, request.plan) &&
@@ -47,15 +54,15 @@ export async function reserve(env, actor, request) {
   check(actor.ownerId, "owner_not_configured", 503);
   authorize(actor, "reserve", {ownerId: actor.ownerId});
   check(origin_id === actor.originId, "origin_not_authorized", 403);
-  check(submission_key === await sha256(encode.encode(canonical({source_commit_sha, plan, slugs}))),
+  check(submission_key === await sha256(encode.encode(canonical({source_commit_sha, plan, slugs, ...(routes ? {record_plans:routes} : {})}))),
     "submission_key_mismatch");
-  await executionPlan(env, plan);
+  for (const slug of new Set(routes ?? [plan])) await executionPlan(env, slug);
   const id = newJobId();
   const ordered = canonical(slugs);
   try {
     // A single statement and its trigger reserve each slug or roll everything back.
-    await env.DB.prepare(`INSERT INTO jobs(id,owner_id,origin,commit_sha,plan,slugs,submission_key,package_sha256)
-      VALUES(?,?,?,?,?,?,?,?)`).bind(id, actor.ownerId, origin_id, source_commit_sha, plan, ordered, submission_key, package_sha256).run();
+    await env.DB.prepare(`INSERT INTO jobs(id,owner_id,origin,commit_sha,plan,slugs,submission_key,package_sha256,record_plans)
+      VALUES(?,?,?,?,?,?,?,?,?)`).bind(id, actor.ownerId, origin_id, source_commit_sha, plan, ordered, submission_key, package_sha256, routes ? canonical(routes) : null).run();
   } catch (error) {
     const previous = await env.DB.prepare("SELECT id,package_sha256 FROM jobs WHERE owner_id=? AND submission_key=?")
       .bind(actor.ownerId, submission_key).first();

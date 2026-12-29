@@ -5,7 +5,7 @@ import {deliveryNotice, fetchResponse} from "./delivery.mjs";
 import {cleanupStaging, pipelineReturn} from "./returns.mjs";
 import {ingest} from "./ingestion.mjs";
 import {inspect, listObjects, offset} from "./operator.mjs";
-import {assign, closeStale, discard, housekeeping, reserve} from "./register.mjs";
+import {jobFor, assign, closeStale, discard, housekeeping, reserve} from "./register.mjs";
 import {cleanupPending, readInput, readResponse} from "./storage.mjs";
 
 const dispatchRoutes = new Set(["GET /plans","POST /jobs/handshake","POST /jobs","POST /jobs/status",
@@ -31,6 +31,15 @@ async function route(request, env, ctx) {
     check(env.AUTOSCRIBE_DISPATCH_ENABLED === "true","dispatch_disabled",503);
   }
   if (request.method === "GET" && url.pathname === "/plans") return plans(env,actor,request.headers.get("Accept"));
+  if (request.method === "GET" && path.length === 5 && path[0] === "pipeline" &&
+      path[1] === "jobs" && path[3] === "snapshot") {
+    const job = await jobFor(env,actor,"input_read",path[2]);
+    check(!job.disposition && ["queued","running"].includes(job.stage),"expired_job",409);
+    const row = await env.DB.prepare("SELECT snapshot,digest FROM runtime_plans WHERE job_id=? AND runtime_id=?")
+      .bind(job.id,path[4]).first();
+    check(row?.snapshot,"snapshot_unavailable",404);
+    return reply({type:"snapshot",...row});
+  }
   if (request.method === "GET" && path.length === 5 && path[0] === "pipeline" &&
     path[1] === "jobs" && path[3] === "input") {
     return attachment(await readInput(env,actor,path[2],offset(path[4])));
