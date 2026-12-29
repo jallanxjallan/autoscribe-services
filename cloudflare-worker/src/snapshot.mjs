@@ -1,4 +1,4 @@
-import {canonical, check, frame, MIME, sha256} from "./protocol.mjs";
+import {canonical, check, Fault, frame, MIME, sha256} from "./protocol.mjs";
 
 const bytes = new TextEncoder();
 const hash = value => sha256(bytes.encode(value));
@@ -47,6 +47,10 @@ export async function admit(env,job,target,send) {
     headers:{Authorization:"Bearer "+target.token,"Content-Type":MIME,Accept:MIME},
     body:frame({type:"snapshot",snapshot,digest})});
   const ack = await response.json();
+  if (response.status === 422 && ack.state?.code === "component_version_mismatch") {
+    const {step,component,required,observed} = ack.state;
+    throw new Fault(422,"component_version_mismatch",{step,component,required,observed});
+  }
   check(response.status === 202 && ack.state?.runtime_id === row.runtime_id &&
     ack.state.digest === digest,"snapshot_rejected",503);
   return {runtime_id:row.runtime_id,snapshot_digest:digest,control_revision:row.revision};

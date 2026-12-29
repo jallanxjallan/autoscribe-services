@@ -22,22 +22,26 @@ function destination(env) {
   return {server,url,token:target.token};
 }
 
-export async function notify(env, job, target, send = fetch) {
-  const route = {plan_id:job.plan,control_revision:job.control_revision};
+async function admitGroups(env, job, target, send) {
   const slugs = JSON.parse(job.slugs);
   const routes = job.record_plans ? JSON.parse(job.record_plans) : slugs.map(()=>job.plan);
+  const groups = [];
+  for (const plan of new Set(routes)) {
+    const binding = await admit(env,{...job,plan},target,send);
+    groups.push({...binding,plan_id:plan,slugs:slugs.filter((_,i)=>routes[i]===plan)});
+  }
+  return groups;
+}
+
+export async function notify(env, job, target, send = fetch, groups = null) {
+  groups ??= await admitGroups(env,job,target,send);
   if (!await claimNotification(env,job,target.server)) return;
   let response;
   try {
-    const groups = [];
-    for (const plan of new Set(routes)) {
-      const binding = await admit(env,{...job,plan},target,send);
-      groups.push({...binding,plan_id:plan,slugs:slugs.filter((_,i)=>routes[i]===plan)});
-    }
     const options = {
       method:"POST",redirect:"manual",
       headers:{Authorization:"Bearer "+target.token,"Content-Type":MIME,Accept:MIME},
-      body:frame({groups,type:"input_available",job_id:job.id,owner_id:job.owner_id,plan_id:route.plan_id,control_revision:route.control_revision,
+      body:frame({groups,type:"input_available",job_id:job.id,owner_id:job.owner_id,plan_id:job.plan,control_revision:job.control_revision,
         origin_id:job.origin,source_commit_sha:job.commit_sha,package_sha256:job.package_sha256}),
     };
     for (let attempt=0; attempt<2; attempt++) {
@@ -81,9 +85,10 @@ export async function ingest(request, env, actor, ctx) {
       try {
         await finishInput(env,input);
         const target = destination(env);
+        const groups = await admitGroups(env,job,target,fetch);
         await sealUpload(env,job,input.ordinal,target.server);
         sealed = true;
-        await notify(env,job,target);
+        await notify(env,job,target,fetch,groups);
       } catch (error) {
         if (!sealed) await uploadIssue(env,job,safeCode(error)).catch(() => {});
         throw error;
