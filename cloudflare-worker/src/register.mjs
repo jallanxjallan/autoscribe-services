@@ -65,6 +65,8 @@ export async function reserve(env, actor, request) {
     const active = await env.DB.prepare(`SELECT 1 AS present FROM active_slugs
       WHERE owner_id=? AND slug IN (SELECT value FROM json_each(?)) LIMIT 1`).bind(actor.ownerId, ordered).first();
     if (active) throw new Fault(409, "slug_reserved");
+    // The plan can be withdrawn between preflight and the insert trigger.
+    await executionPlan(env, plan);
     throw error;
   }
   return {...request, job_id: id, state: "reserved", fresh: true};

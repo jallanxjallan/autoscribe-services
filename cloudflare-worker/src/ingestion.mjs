@@ -22,7 +22,9 @@ function destination(env) {
 }
 
 export async function notify(env, job, target, send = fetch) {
-  const route = await executionPlan(env,job.plan);
+  const route = job.control_revision === null
+    ? await executionPlan(env,job.plan)
+    : {plan_id:job.plan,control_revision:job.control_revision};
   if (!await claimNotification(env,job,target.server)) return;
   let response;
   try {

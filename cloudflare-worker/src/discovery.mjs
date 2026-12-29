@@ -105,7 +105,6 @@ export async function plans(env,actor,accept) {
   check(actor.role === "dispatch" && actor.ownerId,"forbidden",403);
   authorize(actor,"reserve",{ownerId:actor.ownerId});
   const {results} = await env.DB.prepare("SELECT plan_id,label FROM dispatch_catalogue ORDER BY plan_id LIMIT 4097").all();
-  check(results.length > 0,"catalogue_not_provisioned",503);
   check(results.length <= 4096,"catalogue_page_unavailable",503);
   const rows = results.map(({plan_id,label}) => {
     check(valid(planPattern,plan_id) &&
