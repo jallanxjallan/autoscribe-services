@@ -1,8 +1,8 @@
 #!/opt/autoscribe/.venv/bin/python
-"""Install a matched, versioned worker overlay from the server and extension releases."""
-from pathlib import Path
+"""Stage the execution-only release from the committed server source."""
 import hashlib
 import json
+from pathlib import Path
 import re
 import shutil
 import sys
@@ -11,39 +11,41 @@ source = Path(__file__).resolve().parent
 server, extensions, services = sys.argv[1:]
 if not all(re.fullmatch('[0-9a-f]{40}', value) for value in (server, extensions, services)):
     raise SystemExit('Expected three full source revisions')
-base = Path('/opt/autoscribe/services/releases/qualified-d63157318380-plan-promotion')
+base = Path('/opt/autoscribe/services/releases/qualified-b6017be9d5ea-pipeline-1b76a0a15acd')
 release = base.parent / f'qualified-{server[:12]}-pipeline-{extensions[:12]}'
-shutil.copytree(base, release, symlinks=True)
-manifest = json.loads((release / 'manifest.json').read_text().replace(str(base), str(release)))
-manifest['release_id'] = release.name
-manifest['revisions'].update(autoscribe=server, extensions=extensions, services=services)
-manifest['production_worker']['source_commit'] = server
-manifest['protocols'].update(component='raw', runtime='asc.snapshot.v1', step_result='raw')
-manifest['capability_bindings'].pop('control', None)
-manifest['capability_bindings']['extensions'] = str(release / 'extensions')
-manifest['status'] = 'installed-accessibility-only'
-manifest['rollout'] = {'base':base.name,'work_order':'AUTOSCRIBE-PIPELINE-001'}
-for name, revision in [('autoscribe',server),('extensions',extensions)]:
-    info = manifest['source_provenance'][name]
-    info.pop('archive_sha256', None)
-    info['commit'] = revision
-for folder in ('app','production/app'):
-    for file in (source / 'app').glob('*/*'):
-        if file.is_file():
-            shutil.copyfile(file, release / folder / file.relative_to(source / 'app'))
-registry = release / 'extensions/registry.json'
-registry.write_text(registry.read_text().replace(str(base),str(release)))
+application = release / 'production/app'
+if release.exists():
+    raise SystemExit('Release already exists')
+application.mkdir(parents=True)
+shutil.copytree(source / 'app/asc', application / 'asc')
+(application / 'bin').mkdir()
+shutil.copy2(source / 'app/bin/asc', application / 'bin/asc')
+common = application / 'biznet_common'
+common.mkdir()
+for name in ('__init__.py', 'deployment.py', 'llm.py', 'redis.py'):
+    shutil.copy2(base / 'production/app/biznet_common' / name, common / name)
+
+registry = json.loads((base / 'extensions/registry.json').read_text())
+scripts = release / 'extensions/scripts'
+scripts.mkdir(parents=True)
+for name in {Path(path).name for path in registry.values()}:
+    shutil.copy2(base / 'extensions/scripts' / name, scripts / name)
+registry = {name: str(scripts / Path(path).name) for name, path in registry.items()}
+(release / 'extensions/registry.json').write_text(json.dumps(registry, sort_keys=True)+'\n')
+
 def checksum(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
-manifest['script_dependencies'] = [
-    dict(component=name, packaged_path=str(Path(path).relative_to(release)))
-    for name, path in json.loads(registry.read_text()).items()]
-for entry in manifest['script_dependencies']:
-    target = release / entry['packaged_path']
-    shutil.copyfile(source / 'scripts' / target.name, target)
-    target.chmod(0o755)
-    entry['sha256'] = checksum(target)
-manifest['files'] = {str(p.relative_to(release.parent)):checksum(p)
-                     for p in release.rglob('*') if p.is_file() and p != release / 'manifest.json'}
+
+previous = json.loads((base / 'manifest.json').read_text())
+manifest = dict(schema=previous['schema'], release_id=release.name, status='staged',
+    revisions=dict(autoscribe=server, extensions=extensions, services=services,
+                   common=previous['revisions']['common']),
+    rollout=dict(base=base.name, work_order='AUTOSCRIBE-PIPELINE-002'),
+    model_catalogue=previous['model_catalogue'],
+    protocols=dict(component='raw', runtime='asc.snapshot.v1', step_result='raw'),
+    production_worker=dict(source_commit=server, executable=str(application/'bin/asc')),
+    script_dependencies=[dict(component=name, packaged_path=str(Path(path).relative_to(release)),
+                              sha256=checksum(Path(path))) for name,path in registry.items()],
+    files={str(p.relative_to(release)):checksum(p) for p in release.rglob('*') if p.is_file()})
 (release / 'manifest.json').write_text(json.dumps(manifest, indent=2, sort_keys=True)+'\n')
 print(release)

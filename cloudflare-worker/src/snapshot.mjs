@@ -53,5 +53,5 @@ export async function admit(env,job,target,send) {
   }
   check(response.status === 202 && ack.state?.runtime_id === row.runtime_id &&
     ack.state.digest === digest,"snapshot_rejected",503);
-  return {runtime_id:row.runtime_id,snapshot_digest:digest,control_revision:row.revision};
+  return {runtime_id:row.runtime_id,snapshot_digest:digest};
 }

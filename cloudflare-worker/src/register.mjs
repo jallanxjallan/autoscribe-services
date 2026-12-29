@@ -122,7 +122,7 @@ export async function bindRuntime(env, actor, id, runtime) {
 }
 const PAGE_RUNTIME = 512;
 
-export const failureCodes = new Set(["allocation_failed", "execution_failed", "export_failed", "interrupted"]);
+export const failureCodes = new Set(["allocation_failed", "execution_failed", "runtime_data_unavailable", "export_failed", "interrupted"]);
 const discardCodes = new Set(["operator_review", "superseded", "corrupt_result", "withdrawn"]);
 
 export async function claimReturn(env, job, kind, output) {

@@ -41,7 +41,7 @@ export async function notify(env, job, target, send = fetch, groups = null) {
     const options = {
       method:"POST",redirect:"manual",
       headers:{Authorization:"Bearer "+target.token,"Content-Type":MIME,Accept:MIME},
-      body:frame({groups,type:"input_available",job_id:job.id,owner_id:job.owner_id,plan_id:job.plan,control_revision:job.control_revision,
+      body:frame({groups,type:"input_available",job_id:job.id,owner_id:job.owner_id,plan_id:job.plan,
         origin_id:job.origin,source_commit_sha:job.commit_sha,package_sha256:job.package_sha256}),
     };
     for (let attempt=0; attempt<2; attempt++) {
