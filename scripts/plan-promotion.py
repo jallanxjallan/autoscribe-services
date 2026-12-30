@@ -141,7 +141,7 @@ def apply(args, terminal):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--wrangler', type=Path, required=True)
+    parser.add_argument('--wrangler', type=Path, default=Path.home() / '.local/bin/wrangler')
     parser.add_argument('--config', type=Path, required=True)
     actions = parser.add_subparsers(dest='action', required=True)
     for name in ('production', 'history'):

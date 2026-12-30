@@ -1,0 +1,73 @@
+#!/home/jeremy/Python3.13Env/bin/python -B
+"""Store the audit bearer from a local masked prompt."""
+import argparse
+from getpass import getpass
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+from urllib.error import URLError
+from urllib.request import HTTPRedirectHandler, Request, build_opener
+
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--account", required=True)
+    parser.add_argument("--user-owned", action="store_true")
+    parser.add_argument("--dialog", action="store_true")
+    args = parser.parse_args()
+    if not re.fullmatch(r"[0-9a-f]{32}", args.account):
+        parser.error("invalid account ID")
+    directory = Path.home() / ".config/cloudflare-admin"
+    os.umask(0o077)
+    if directory.is_symlink() or directory.stat().st_uid != os.getuid() or directory.stat().st_mode & 0o077:
+        parser.error("credential directory must be private and owned by this operator")
+    destination = directory / "audit-token"
+    if destination.exists() or destination.is_symlink():
+        parser.error("an audit token is already stored")
+    if args.dialog:
+        response = subprocess.run(
+            ["/usr/bin/zenity", "--entry", "--hide-text", "--title=Cloudflare audit API token",
+             "--text=Paste the new read-only API token from the Cloudflare dashboard. Do not enter your password."],
+            capture_output=True, text=True,
+        )
+        if response.returncode:
+            return 1
+        token = response.stdout.strip()
+    else:
+        if not sys.stdin.isatty():
+            parser.error("a local terminal or --dialog is required")
+        token = getpass("Cloudflare read-only audit token: ").strip()
+    if not re.fullmatch(r"[A-Za-z0-9_-]{20,512}", token):
+        print("Credential format did not match a Cloudflare API token.", file=sys.stderr)
+        return 2
+    endpoint = "/user" if args.user_owned else f"/accounts/{args.account}"
+    request = Request(f"https://api.cloudflare.com/client/v4{endpoint}/tokens/verify",
+                      headers={"Authorization": f"Bearer {token}"})
+    try:
+        with build_opener(NoRedirect()).open(request, timeout=15) as result:
+            active = json.load(result).get("result", {}).get("status") == "active"
+    except (OSError, URLError, ValueError):
+        active = False
+    if not active:
+        print("Cloudflare did not verify an active token of the selected ownership type.", file=sys.stderr)
+        return 3
+    try:
+        with destination.open("x", encoding="ascii") as file:
+            file.write(token + "\n")
+    except OSError:
+        print("Could not save the audit credential.", file=sys.stderr)
+        return 2
+    print("Stored the verified audit token in the private operator directory.")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

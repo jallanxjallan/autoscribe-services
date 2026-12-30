@@ -1,0 +1,295 @@
+#!/home/jeremy/Python3.13Env/bin/python -B
+"""Inspect Cloudflare infrastructure with the dedicated audit bearer."""
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+import stat
+import sys
+from urllib.error import HTTPError, URLError
+from urllib.parse import urlencode, urlsplit
+from urllib.request import HTTPRedirectHandler, Request, build_opener
+
+BASE = "https://api.cloudflare.com/client/v4"
+TOKEN_FILE = Path.home() / ".config/cloudflare-admin/audit-token"
+SCHEMA = "SELECT type, name, tbl_name, sql FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' ORDER BY type, name"
+MIGRATIONS = "SELECT id, name, applied_at FROM d1_migrations ORDER BY id"
+
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+class AuditError(Exception):
+    def __init__(self, text, status=0, codes=()):
+        self.text = text
+        self.status = status
+        self.codes = codes
+
+    def detail(self):
+        return {"error": self.text, "http_status": self.status or None, "cloudflare_codes": self.codes}
+
+
+def load_token():
+    try:
+        directory = TOKEN_FILE.parent.lstat()
+        if not stat.S_ISDIR(directory.st_mode) or directory.st_uid != os.getuid() or directory.st_mode & 0o077:
+            raise AuditError("Audit credential directory must be private and operator-owned")
+        with os.fdopen(os.open(TOKEN_FILE, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), encoding="ascii") as file:
+            info = os.fstat(file.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+                raise AuditError("Audit credential file must be private, regular and operator-owned")
+            token = file.read(514).strip()
+    except (OSError, UnicodeError):
+        raise AuditError("Cannot read the dedicated audit credential") from None
+    if not re.fullmatch(r"[A-Za-z0-9_-]{20,512}", token):
+        raise AuditError("Invalid audit credential format")
+    return token
+
+
+def select(item, fields):
+    return {key: item[key] for key in fields.split() if key in item}
+
+
+def api_error(status, payload):
+    errors = payload.get("errors", []) if isinstance(payload, dict) else []
+    codes = [e["code"] for e in errors if isinstance(e, dict) and type(e.get("code")) is int]
+    text = {401: "Authentication or permission denied", 403: "Permission denied",
+            404: "Resource not found or not visible to this identity",
+            429: "Cloudflare rate limit reached"}.get(status, "Cloudflare query failed")
+    return AuditError(text, status, codes)
+
+
+class Cloudflare:
+    def __init__(self, account):
+        self.prefix = f"/accounts/{account}"
+        self.opener = build_opener(NoRedirect())
+        self.headers = {"Authorization": "Bearer " + os.environ["CLOUDFLARE_API_TOKEN"]}
+
+    def request(self, path, params=None, *, sql=None):
+        body = None
+        headers = self.headers.copy()
+        if sql is not None:
+            if sql not in (SCHEMA, MIGRATIONS):
+                raise AuditError("Only the built-in D1 metadata statements are available")
+            body = json.dumps({"sql": sql}).encode()
+            headers["Content-Type"] = "application/json"
+        url = BASE + path + ("?" + urlencode(params) if params else "")
+        try:
+            with self.opener.open(Request(url, headers=headers, data=body), timeout=20) as response:
+                status = response.status
+                payload = json.load(response)
+        except HTTPError as error:
+            try:
+                payload = json.load(error)
+            except (OSError, ValueError):
+                payload = {}
+            raise api_error(error.code, payload) from None
+        except (URLError, OSError, ValueError):
+            raise AuditError("Cloudflare is unreachable or returned invalid JSON") from None
+        if isinstance(payload, list):
+            return payload, {}
+        if not isinstance(payload, dict) or payload.get("success") is False or "result" not in payload:
+            raise api_error(status, payload)
+        return payload["result"], payload.get("result_info") or {}
+
+    def get(self, path, params=None):
+        return self.request(path, params)[0]
+
+    def list(self, path, params=None, *, field=None):
+        filters = dict(params or {})
+        rows = []
+        for page in range(1, 101):
+            result, info = self.request(path, filters)
+            items = result.get(field, []) if field and isinstance(result, dict) else result
+            if not isinstance(items, list):
+                raise AuditError("Unexpected Cloudflare list response")
+            rows.extend(items)
+            cursor = info.get("cursor")
+            if cursor and cursor != filters.get("cursor"):
+                filters["cursor"] = cursor
+            elif page < (info.get("total_pages") or 0) or info.get("total_count", 0) > len(rows) and items:
+                filters["page"] = page + 1
+            else:
+                return rows
+        raise AuditError("Cloudflare pagination exceeded the inventory limit")
+
+    def database_metadata(self, database, sql):
+        result, _ = self.request(f"{self.prefix}/d1/database/{database}/query", sql=sql)
+        if len(result) != 1 or not result[0].get("success"):
+            raise AuditError("D1 metadata query failed")
+        return result[0]["results"]
+
+
+class Inventory:
+    def __init__(self, api, args):
+        self.api = api
+        self.args = args
+        self.account = api.prefix
+        self.zone = f"/zones/{args.zone}"
+
+    def status(self):
+        verification = "/user/tokens/verify" if self.args.user_owned else self.account + "/tokens/verify"
+        return {"token": select(self.api.get(verification), "status expires_on not_before"),
+                "account": select(self.api.get(self.account), "id name type"),
+                **({"zone": select(self.api.get(self.zone), "id name status")} if self.args.zone else {})}
+
+    def workers(self):
+        workers = [select(row, "id name modified_on")
+                   for row in self.api.list(self.account + "/workers/scripts")]
+        result = {"scripts": workers}
+        if self.args.worker:
+            path = self.account + "/workers/scripts/" + self.args.worker
+            deployments = self.api.get(path + "/deployments")["deployments"]
+            result.update(deployments=[select(row, "id created_on versions") for row in deployments[:1]],
+                          subdomain=select(self.api.get(path + "/subdomain"), "enabled previews_enabled"),
+                          schedules=self.api.get(path + "/schedules"))
+        return result
+
+    def bindings(self):
+        path = self.account + "/workers/scripts/" + self.args.worker
+        data = self.api.get(path + "/settings")
+        return {
+            "settings": select(data, "compatibility_date compatibility_flags usage_model logpush"),
+            "bindings": [select(b, "name type id database_name bucket_name service environment namespace")
+                         for b in data.get("bindings", [])],
+            "flags": {b["name"]: b["text"] for b in data.get("bindings", [])
+                      if b.get("type") == "plain_text" and b.get("name") in self.args.boolean_flag
+                      and b.get("text") in ("true", "false")},
+        }
+
+    def routes(self):
+        return {
+            "routes": [select(row, "id pattern script") for row in self.api.list(self.zone + "/workers/routes")],
+            "custom_domains": [select(row, "id hostname service environment")
+                               for row in self.api.list(self.account + "/workers/domains", {"zone_id": self.args.zone})],
+        }
+
+    def dns(self):
+        rows = self.api.list(self.zone + "/dns_records", {"per_page": 100})
+        return [select(row, "id name type proxied ttl" + (
+            " content" if row.get("type") in {"A", "AAAA", "CNAME"} else ""))
+            for row in rows if not self.args.dns_name or row.get("name") in self.args.dns_name]
+
+    def d1(self):
+        rows = self.api.list(self.account + "/d1/database", {"per_page": 50})
+        result = {"databases": [select(row, "uuid name version created_at") for row in rows]}
+        if self.args.database:
+            result["schema"] = self.api.database_metadata(self.args.database, SCHEMA)
+            if any(row["type"] == "table" and row["name"] == "d1_migrations" for row in result["schema"]):
+                result["migrations"] = self.api.database_metadata(self.args.database, MIGRATIONS)
+            else:
+                result["migrations"] = None
+        return result
+
+    def r2(self):
+        path = self.account + "/r2/buckets"
+        rows = self.api.list(path, field="buckets")
+        result = {"buckets": [select(row, "name creation_date location storage_class jurisdiction") for row in rows]}
+        if self.args.bucket:
+            rules = self.api.get(path + "/" + self.args.bucket + "/lifecycle")
+            result["lifecycle"] = rules.get("rules", [])
+        return result
+
+    def tunnels(self):
+        path = self.account + "/cfd_tunnel"
+        rows = []
+        for deleted in ("false", "true"):
+            rows.extend(self.api.list(path, {"is_deleted": deleted, "per_page": 100}))
+        result = {"tunnels": [select(row, "id name status created_at deleted_at conns_active_at conns_inactive_at")
+                              for row in rows]}
+        if self.args.tunnel:
+            tunnel = path + "/" + self.args.tunnel
+            result["connectors"] = []
+            for connector in self.api.list(tunnel + "/connections"):
+                metadata = select(connector, "id arch version run_at ha_status")
+                metadata["edge_connections"] = [
+                    select(row, "id colo_name opened_at is_pending_reconnect")
+                    for row in connector.get("conns", [])
+                ]
+                result["connectors"].append(metadata)
+            config = self.api.get(tunnel + "/configurations")
+            result["configuration_version"] = config.get("version")
+            result["ingress"] = [ingress_metadata(row) for row in config.get("config", {}).get("ingress", [])]
+        return result
+
+
+def ingress_metadata(row):
+    item = select(row, "hostname path")
+    service = row.get("service", "")
+    try:
+        parsed = urlsplit(service)
+        if parsed.scheme in {"http", "https", "ssh", "tcp", "rdp", "smb"} and parsed.hostname:
+            host = f"[{parsed.hostname}]" if ":" in parsed.hostname else parsed.hostname
+            item["service"] = f"{parsed.scheme}://{host}" + (f":{parsed.port}" if parsed.port else "")
+        elif re.fullmatch(r"http_status:[0-9]{3}|hello_world", service):
+            item["service"] = service
+    except ValueError:
+        pass
+    return item
+
+
+COMMANDS = ("status", "workers", "bindings", "routes", "dns", "d1", "r2", "tunnels")
+
+
+def arguments():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("command", choices=(*COMMANDS, "audit"))
+    parser.add_argument("--account", required=True)
+    parser.add_argument("--zone")
+    parser.add_argument("--worker")
+    parser.add_argument("--database")
+    parser.add_argument("--bucket")
+    parser.add_argument("--tunnel")
+    parser.add_argument("--dns-name", action="append", default=[])
+    parser.add_argument("--boolean-flag", action="append", default=[])
+    parser.add_argument("--user-owned", action="store_true")
+    parser.add_argument("--json", action="store_true")
+    args = parser.parse_args()
+    for key, pattern in {
+        "account": r"[a-f0-9]{32}", "zone": r"[a-f0-9]{32}",
+        "database": r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}",
+        "tunnel": r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}",
+        "worker": r"[A-Za-z0-9_][A-Za-z0-9_-]{0,127}", "bucket": r"[a-z0-9][a-z0-9-]{1,62}",
+    }.items():
+        value = getattr(args, key)
+        if value is not None and not re.fullmatch(pattern, value):
+            parser.error(f"invalid {key} identifier")
+    if args.command in {"routes", "dns", "audit"} and not args.zone:
+        parser.error("--zone is required for routes, dns and audit")
+    if args.command in {"bindings", "audit"} and not args.worker:
+        parser.error("--worker is required for bindings and audit")
+    return args
+
+
+def main():
+    args = arguments()
+    try:
+        os.environ["CLOUDFLARE_API_TOKEN"] = load_token()
+        inventory = Inventory(Cloudflare(args.account), args)
+    except AuditError as error:
+        print(json.dumps(error.detail()) if args.json else error.text, file=sys.stderr)
+        return 2
+    finally:
+        os.environ.pop("CLOUDFLARE_API_TOKEN", None)
+    result = {}
+    for command in COMMANDS if args.command == "audit" else (args.command,):
+        try:
+            result[command] = getattr(inventory, command)()
+        except AuditError as error:
+            result[command] = error.detail()
+        except (AttributeError, KeyError, TypeError, ValueError):
+            result[command] = {"error": "Unexpected Cloudflare response format"}
+    if args.json:
+        print(json.dumps(result, indent=2, sort_keys=True))
+    else:
+        for label, data in result.items():
+            print(label.upper())
+            print(json.dumps(data, indent=2, sort_keys=True))
+    return 3 if any(isinstance(data, dict) and "error" in data for data in result.values()) else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
