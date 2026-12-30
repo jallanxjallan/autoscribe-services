@@ -3,9 +3,11 @@
 The authorized terminal operator uses the existing Wrangler account and Biznet
 SSH/sudo login. No dispatch, writer or pipeline credential can execute these
 administrative operations. The CLI emits one JSON line per call. Use
-`scripts/plan-promotion.py --wrangler /absolute/path/to/wrangler --config
+`scripts/plan-promotion.py --config
 /absolute/path/to/cloudflare-worker/wrangler.toml` as the command prefix below.
-It runs under the existing NUC Python 3.13 environment.
+It runs under the existing NUC Python 3.13 environment. Wrangler defaults to
+`~/.local/bin/wrangler`, installed by the [Cloudflare admin tooling](../cloudflare-admin/README.md).
+The optional `--wrangler` override remains available.
 
 | Arguments | Effect |
 | --- | --- |

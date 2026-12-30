@@ -1,0 +1,20 @@
+#!/bin/sh
+# Human OAuth entry point. Keep credentials from the shell and project dotenv files out.
+for argument do
+    case "$argument" in
+        --env-file|--env-file=*|--envFile|--envFile=*)
+            printf '%s\n' 'The operator Wrangler launcher uses OAuth and disables dotenv files.' >&2
+            exit 2
+            ;;
+    esac
+done
+if [ "$(/usr/bin/node --version)" != v20.20.2 ]; then
+    printf '%s\n' 'The operator Wrangler installation requires Node.js 20.20.2 at /usr/bin/node.' >&2
+    exit 2
+fi
+unset CLOUDFLARE_API_TOKEN CLOUDFLARE_API_KEY CLOUDFLARE_EMAIL CLOUDFLARE_API_HEADERS CLOUDFLARE_API_BASE_URL CLOUDFLARE_BASE_URL
+unset CF_API_TOKEN CF_API_KEY CF_EMAIL WRANGLER_API_TOKEN CLOUDFLARE_ACCOUNT_ID WRANGLER_ACCOUNT_ID
+unset NODE_OPTIONS NODE_PATH WRANGLER_OUTPUT_FILE_PATH WRANGLER_OUTPUT_FILE_DIRECTORY
+export WRANGLER_SEND_METRICS=false
+umask 077
+exec /usr/bin/node "$HOME/.local/share/cloudflare-admin/node_modules/wrangler/bin/wrangler.js" "$@" --env-file /dev/null
